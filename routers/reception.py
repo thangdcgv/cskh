@@ -550,7 +550,13 @@ async def list_installation_orders(
         res = req.execute()
         orders = res.data or []
 
-        # Làm giàu thông tin người tạo / người sửa phiếu BH từ warranty_records
+        # Lấy luôn đầy đủ thông tin phiếu BH trong 2 query .in_() sẵn có để Frontend mở modal Sửa 0ms
+        w_select_cols = (
+            "id, policy_id, customer_name, phone_number, purchase_date, "
+            "category, condition, brand_name, model_name, ink_type, serial_number, "
+            "initial_counter, current_counter, staff_name, edit_log, updated_by, created_at"
+        )
+
         w_ids = [str(o["warranty_record_id"]) for o in orders if o.get("warranty_record_id")]
         all_sns = []
         for o in orders:
@@ -565,7 +571,7 @@ async def list_installation_orders(
         if w_ids:
             w_res = (
                 supabase_admin.table("warranty_records")
-                .select("id, serial_number, staff_name, edit_log, updated_by, created_at")
+                .select(w_select_cols)
                 .in_("id", list(set(w_ids)))
                 .execute()
             )
@@ -577,7 +583,7 @@ async def list_installation_orders(
         if all_sns:
             sn_res = (
                 supabase_admin.table("warranty_records")
-                .select("id, serial_number, staff_name, edit_log, updated_by, created_at")
+                .select(w_select_cols)
                 .in_("serial_number", list(set(all_sns)))
                 .execute()
             )
@@ -598,6 +604,9 @@ async def list_installation_orders(
                     if all(str(x["id"]) != str(wr["id"]) for x in linked_w):
                         linked_w.append(wr)
 
+            linked_w.sort(key=lambda r: str(r.get("created_at") or ""))
+            o["warranty_records"] = linked_w
+
             if linked_w:
                 first_w = linked_w[0]
                 if not o.get("warranty_created_by"):
@@ -605,7 +614,11 @@ async def list_installation_orders(
                 if not o.get("warranty_updated_by"):
                     latest_ed = ""
                     for wr in linked_w:
-                        latest_ed = wr.get("updated_by") or _extract_latest_editor_from_log(wr.get("edit_log") or "") or latest_ed
+                        latest_ed = (
+                            wr.get("updated_by")
+                            or _extract_latest_editor_from_log(wr.get("edit_log") or "")
+                            or latest_ed
+                        )
                     o["warranty_updated_by"] = latest_ed
                 logs = [str(wr.get("edit_log") or "").strip() for wr in linked_w if wr.get("edit_log")]
                 o["warranty_edit_log"] = "\n".join(logs)
@@ -640,20 +653,35 @@ async def list_installation_orders(
     return {"success": True, "data": orders_data}
 
 
+_warranty_options_cache = {"data": None, "expires_at": 0.0}
+
+
 @router.get("/installations/warranty-options")
-async def get_installation_warranty_options(current_user: dict = Depends(get_current_user)):
-    """Lấy danh sách chính sách bảo hành active và danh mục máy in."""
+async def get_installation_warranty_options(
+    refresh: bool = Query(False),
+    current_user: dict = Depends(get_current_user),
+):
+    """Lấy danh sách chính sách bảo hành active và danh mục máy in (có cache TTL 10 phút)."""
     def _can_view_options() -> bool:
         return (
             can_access("installation_warranty_create", current_user)
             or can_access("installation_warranty_edit", current_user)
+            or can_access("installation_warranty_delete", current_user)
         )
 
     if not await asyncio.to_thread(_can_view_options):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="⛔ Bạn hoặc phòng ban của bạn không có quyền tạo/sửa phiếu bảo hành từ đơn KTLĐ!",
+            detail="⛔ Bạn hoặc phòng ban của bạn không có quyền tạo/sửa/xóa phiếu bảo hành từ đơn KTLĐ!",
         )
+
+    now = time.time()
+    if (
+        not refresh
+        and _warranty_options_cache["data"] is not None
+        and now < _warranty_options_cache["expires_at"]
+    ):
+        return {"success": True, "status": "success", **_warranty_options_cache["data"]}
 
     def _fetch():
         policies_res = (
@@ -700,6 +728,8 @@ async def get_installation_warranty_options(current_user: dict = Depends(get_cur
         return {"policies": policies, "printers": printers}
 
     data = await asyncio.to_thread(_fetch)
+    _warranty_options_cache["data"] = data
+    _warranty_options_cache["expires_at"] = now + 600
     return {"success": True, "status": "success", **data}
 
 

@@ -30,6 +30,7 @@ from routers import (
     settings as settings_router,
     sync,
     tickets,
+    inventory,
     webhook,
 )
 
@@ -176,6 +177,8 @@ app.include_router(sync.router)
 app.include_router(settings_router.router)
 app.include_router(public_router)
 app.include_router(cleaned_printers.router)
+app.include_router(inventory.router)
+app.include_router(inventory.api_router)
 
 if permissions_router and hasattr(permissions_router, "router"):
     app.include_router(permissions_router.router)

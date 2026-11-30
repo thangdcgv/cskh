@@ -58,6 +58,35 @@
 const { useState, useEffect, useRef, useCallback, useMemo } = React;
 const API_BASE = "/api/reception";
 
+const WARRANTY_CATALOG_CACHE_KEY = 'reception_warranty_catalog_v1';
+const WARRANTY_CATALOG_TTL_MS = 15 * 60 * 1000; // 15 phút
+
+const loadCachedWarrantyCatalog = () => {
+  try {
+    const raw = localStorage.getItem(WARRANTY_CATALOG_CACHE_KEY);
+    if (!raw) return { loaded: false, printers: [], policies: [], cachedAt: 0 };
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed?.printers) && Array.isArray(parsed?.policies)) {
+      return {
+        loaded: true,
+        printers: parsed.printers,
+        policies: parsed.policies,
+        cachedAt: Number(parsed.cachedAt || 0),
+      };
+    }
+  } catch {}
+  return { loaded: false, printers: [], policies: [], cachedAt: 0 };
+};
+
+const saveCachedWarrantyCatalog = (printers, policies) => {
+  try {
+    localStorage.setItem(
+      WARRANTY_CATALOG_CACHE_KEY,
+      JSON.stringify({ printers, policies, cachedAt: Date.now() })
+    );
+  } catch {}
+};
+
 const WORKFLOWS = [
   { id: 'repair', name: 'Sửa Chữa - Bảo Hành', icon: 'fa-screwdriver-wrench' },
   { id: 'storage', name: 'Lưu Kho Sửa Chữa', icon: 'fa-warehouse' },
@@ -95,18 +124,15 @@ const removeAccents = (str) => {
 const VALID_WORKFLOW_IDS = new Set(['repair', 'storage', 'delivery', 'installation', 'all']);
 
 const resolveInitialWorkflow = () => {
-  // 1. Ưu tiên tham số URL nếu mở từ link tắt (?workflow=installation hoặc ?tab=installation)
   try {
     const params = new URLSearchParams(window.location.search);
     const urlWf = (params.get('workflow') || params.get('tab') || '').trim().toLowerCase();
     if (VALID_WORKFLOW_IDS.has(urlWf)) return urlWf;
   } catch {}
 
-  // 2. Nếu server truyền sẵn default_workflow
   const serverWf = String(window.DEFAULT_WORKFLOW || '').trim().toLowerCase();
   if (VALID_WORKFLOW_IDS.has(serverWf)) return serverWf;
 
-  // 3. Tự động định tuyến theo Phòng ban (department), Vai trò (role) & Quyền hạn
   const user = window.CURRENT_USER || {};
   const deptNorm = removeAccents(String(user.department || '')).toLowerCase().trim();
   const roleNorm = removeAccents(String(user.role || '')).toLowerCase().trim();
@@ -114,7 +140,6 @@ const resolveInitialWorkflow = () => {
     (k) => roleNorm === k || roleNorm.includes(k)
   );
 
-  // Nhân viên Kỹ thuật lắp đặt (KTLĐ)
   const isInstallStaff =
     deptNorm.includes('lap dat') ||
     deptNorm.includes('ktld') ||
@@ -125,12 +150,10 @@ const resolveInitialWorkflow = () => {
 
   if (isInstallStaff) return 'installation';
 
-  // User không phải Admin/Quản lý nhưng được cấp quyền bảo hành KTLĐ -> vào thẳng KTLĐ
   if (!isAdminOrManager && window.CAN_INSTALL_WARRANTY) {
     return 'installation';
   }
 
-  // Các bộ phận chuyên trách khác (nếu có)
   if (deptNorm.includes('giao nhan') || roleNorm.includes('delivery') || roleNorm.includes('shipper')) {
     return 'delivery';
   }
@@ -138,7 +161,6 @@ const resolveInitialWorkflow = () => {
     return 'storage';
   }
 
-  // 4. Với Admin / Lễ tân đa quy trình: khôi phục tab thao tác gần nhất của chính tài khoản đó
   try {
     const userKey = user.id || user.username || 'guest';
     const savedWf = (localStorage.getItem(`reception_last_wf_${userKey}`) || '').trim().toLowerCase();
@@ -245,13 +267,13 @@ function ReceptionApp() {
     } catch {}
   }, []);
 
-  // Tự cuộn thanh tab ngang trên điện thoại để tab KTLĐ không bị khuất bên phải
   useEffect(() => {
     const activeEl = mobileTabRefs.current[activeWorkflow];
     if (activeEl && typeof activeEl.scrollIntoView === 'function') {
       activeEl.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
     }
   }, [activeWorkflow]);
+
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
 
   const [sentSmsMap, setSentSmsMap] = useState(() => {
@@ -271,7 +293,7 @@ function ReceptionApp() {
   });
 
   const [staffFilter, setStaffFilter] = useState('');
-  const [staffRoleFilter, setStaffRoleFilter] = useState('all'); // 'all' | 'creator' | 'updater' | 'responder' | 'assignee'
+  const [staffRoleFilter, setStaffRoleFilter] = useState('all');
   const [quickFilter, setQuickFilter] = useState('all');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -288,7 +310,6 @@ function ReceptionApp() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Reset bộ lọc nhanh đặc thù khi chuyển đổi giữa KTLĐ và các quy trình khác
   useEffect(() => {
     setQuickFilter('all');
     if (activeWorkflow !== 'installation' && staffRoleFilter === 'assignee') {
@@ -316,7 +337,6 @@ function ReceptionApp() {
     setDateTo('');
   };
 
-  // Tự động tổng hợp danh sách nhân viên theo quy trình đang chọn
   const staffOptions = useMemo(() => {
     const counts = new Map();
     const addPerson = (rawName) => {
@@ -358,7 +378,6 @@ function ReceptionApp() {
       const kw = removeAccents(searchQuery).toLowerCase().trim();
       const sKw = removeAccents(staffFilter).toLowerCase().trim();
 
-      // 1. Lọc theo nhân viên & vai trò thao tác
       const creators = isInstall ? [item.warranty_created_by] : [item.created_by];
       const updaters = isInstall ? [item.warranty_updated_by, item.updated_by] : [item.updated_by];
       const responders = isInstall ? [] : [item.returned_by, item.sms_sent_by, item.link_sent_by];
@@ -383,7 +402,6 @@ function ReceptionApp() {
         }
       }
 
-      // 2. Lọc nhanh theo đặc thù quy trình
       if (quickFilter !== 'all') {
         if (isInstall) {
           const hasWarranty = Boolean(item.warranty_record_id);
@@ -405,14 +423,12 @@ function ReceptionApp() {
         }
       }
 
-      // 3. Lọc theo khoảng ngày tạo
       if (dateFrom || dateTo) {
         const createdIso = item.created_at ? new Date(item.created_at).toLocaleDateString('en-CA') : '';
         if (dateFrom && (!createdIso || createdIso < dateFrom)) return false;
         if (dateTo && (!createdIso || createdIso > dateTo)) return false;
       }
 
-      // 4. Lọc từ khóa chung (mã phiếu, SĐT, tên khách, model, serial, nhân viên)
       if (kw) {
         const haystack = removeAccents(
           isInstall
@@ -480,12 +496,17 @@ function ReceptionApp() {
   );
   const [deletingWarrantyId, setDeletingWarrantyId] = useState(null);
   const [warrantyFormError, setWarrantyFormError] = useState('');
+
+  // SWR Cache lưu chi tiết phiếu bảo hành theo installation_order.id
+  const warrantyRecordsCacheRef = useRef(new Map());
+
   const openDeleteModal = (record) => {
     if (!canDeleteTicket) {
       return showToast("⚠️ Bạn không có quyền xóa phiếu này!", "error");
     }
     setDeleteModalRecord(record);
   };
+
   useEffect(() => {
     const fetchSettings = async () => {
       try {
@@ -501,7 +522,6 @@ function ReceptionApp() {
     fetchSettings();
   }, []);
 
-  // Copy nhanh SĐT khách hàng
   const handleCopyPhone = async (e, record) => {
     e.stopPropagation();
     const cleanPhone = normalizePhoneDigits(record?.phone);
@@ -531,7 +551,6 @@ function ReceptionApp() {
     }
   };
 
-  // Gửi SMS có xác nhận lần đầu, cảnh báo gửi trùng & đồng bộ server
   const handleSmsClick = async (record) => {
     if (!record || !record.phone) {
       return showToast("⚠️ Phiếu này chưa có số điện thoại khách hàng!", "error");
@@ -559,7 +578,6 @@ function ReceptionApp() {
     const timeLabel = formatSmsTime(nowIso);
     const currentSender = currentUser.ho_ten || currentUser.username || '';
 
-    // 1. Cập nhật giao diện ngay lập tức (Optimistic UI)
     const nextMap = { ...sentSmsMap, [key]: timeLabel };
     setSentSmsMap(nextMap);
     setRecords((prev) =>
@@ -573,7 +591,6 @@ function ReceptionApp() {
       localStorage.setItem('reception_sent_sms', JSON.stringify(nextMap));
     } catch {}
 
-    // 2. Gửi API lưu xuống Supabase (keepalive: true giữ kết nối khi chuyển sang app Tin nhắn)
     if (record.id) {
       fetch(`${API_BASE}/${record.id}/sms-sent`, {
         method: 'POST',
@@ -585,11 +602,9 @@ function ReceptionApp() {
         });
     }
 
-    // 3. Mở ứng dụng nhắn tin trên điện thoại
     sendReceptionSms(record, hotlinePhone, trackingDomain);
   };
 
-  // Copy link tra cứu hành trình đơn có xác nhận, chống gửi trùng & đồng bộ toàn hệ thống
   const handleShareTrackingLink = async (record) => {
     const cleanCode = String(record?.code || '').trim();
     const cleanPhone = normalizePhoneDigits(record?.phone);
@@ -623,7 +638,6 @@ function ReceptionApp() {
       : `https://${rawDomain.replace(/\/+$/, '')}`;
     const shareUrl = `${baseUrl}/tracking/${encodeURIComponent(keyword)}`;
 
-    // 1. Copy vào clipboard (tách riêng lỗi clipboard)
     let copiedOk = false;
     try {
       if (navigator.clipboard && window.isSecureContext) {
@@ -641,7 +655,6 @@ function ReceptionApp() {
       window.prompt('Copy đường link tra cứu hành trình bên dưới:', shareUrl);
     }
 
-    // 2. Đồng bộ xuống Supabase để các máy khác thấy ngay
     try {
       if (record.id) {
         const syncRes = await fetch(`${API_BASE}/${record.id}/link-sent`, {
@@ -704,7 +717,14 @@ function ReceptionApp() {
           const res = await fetch(`${API_BASE}/installations?${params}`);
           const data = await handleResponse(res);
           if (reqId === searchReqIdRef.current && data.success) {
-            setInstallRecords(data.data || []);
+            const list = data.data || [];
+            // Tự động nạp sẵn SWR Cache nếu Backend đã gộp `warranty_records`
+            list.forEach((order) => {
+              if (order?.id && Array.isArray(order.warranty_records) && order.warranty_records.length > 0) {
+                warrantyRecordsCacheRef.current.set(String(order.id), order.warranty_records);
+              }
+            });
+            setInstallRecords(list);
           }
           return;
         }
@@ -755,25 +775,40 @@ function ReceptionApp() {
         if (handleSearchRef.current) handleSearchRef.current(searchQuery, activeWorkflow);
       })
       .on(
-    'postgres_changes',
-    { event: '*', schema: 'public', table: 'installation_orders' },
-    (payload) => {
-      const { eventType, new: newRow, old: oldRow } = payload;
-      setInstallRecords((prev) => {
-        if (eventType === 'INSERT') {
-          if (prev.some((item) => item.id === newRow.id)) return prev;
-          return [newRow, ...prev];
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'installation_orders' },
+        (payload) => {
+          const { eventType, new: newRow, old: oldRow } = payload;
+          setInstallRecords((prev) => {
+            if (eventType === 'INSERT') {
+              if (prev.some((item) => item.id === newRow.id)) return prev;
+              return [newRow, ...prev];
+            }
+            if (eventType === 'UPDATE') {
+              const clearedWarranty = newRow && !newRow.warranty_record_id;
+              if (clearedWarranty && newRow?.id) {
+                warrantyRecordsCacheRef.current.delete(String(newRow.id));
+              }
+              return prev.map((item) =>
+                item.id === newRow.id
+                  ? {
+                      ...item,
+                      ...newRow,
+                      ...(clearedWarranty ? { warranty_records: [] } : {}),
+                    }
+                  : item
+              );
+            }
+            if (eventType === 'DELETE') {
+              if (oldRow?.id) {
+                warrantyRecordsCacheRef.current.delete(String(oldRow.id));
+              }
+              return prev.filter((item) => item.id !== oldRow.id);
+            }
+            return prev;
+          });
         }
-        if (eventType === 'UPDATE') {
-          return prev.map((item) => (item.id === newRow.id ? { ...item, ...newRow } : item));
-        }
-        if (eventType === 'DELETE') {
-          return prev.filter((item) => item.id !== oldRow.id);
-        }
-        return prev;
-      });
-    }
-  )
+      )
       .subscribe();
 
     return () => { supabaseClient.removeChannel(channel); };
@@ -1045,12 +1080,14 @@ function ReceptionApp() {
       setIsSaving(false);
     }
   };
+
   // --- STATE & HANDLERS CHO KỸ THUẬT LẮP ĐẶT ---
   const [installEditRecord, setInstallEditRecord] = useState(null);
   const [installEditForm, setInstallEditForm] = useState({
     customer_name: '', phone: '', address: '', model_hint: '', serial_number: '', note: ''
   });
   const [isSavingInstall, setIsSavingInstall] = useState(false);
+
   const openInstallEditModal = (record) => {
     setInstallEditRecord(record);
     setInstallEditForm({
@@ -1075,7 +1112,13 @@ function ReceptionApp() {
       });
       const data = await handleResponse(res);
       if (data.data) {
-        setInstallRecords((prev) => prev.map((item) => (item.id === data.data.id ? data.data : item)));
+        setInstallRecords((prev) =>
+          prev.map((item) =>
+            item.id === data.data.id
+              ? { ...data.data, warranty_records: item.warranty_records || [] }
+              : item
+          )
+        );
       }
       showToast(`✅ Đã chuẩn hóa đơn [${installEditRecord.invoice_code || installEditRecord.base_job_id}]!`, 'success');
       setInstallEditRecord(null);
@@ -1085,6 +1128,7 @@ function ReceptionApp() {
       setIsSavingInstall(false);
     }
   };
+
   const [installDeleteRecord, setInstallDeleteRecord] = useState(null);
   const [isDeletingInstall, setIsDeletingInstall] = useState(false);
 
@@ -1092,7 +1136,7 @@ function ReceptionApp() {
     if (!record) return false;
     const status = String(record.status || 'pending').trim().toLowerCase();
     const hasWarranty = Boolean(record.warranty_record_id);
-    const isAllowedStatus = !['completed', 'failed'].includes(status); // Chỉ cho phép 'pending' (Thông tin đơn) & 'processing' (Xử lý đơn)
+    const isAllowedStatus = !['completed', 'failed'].includes(status);
     return isAllowedStatus && !hasWarranty;
   };
 
@@ -1114,6 +1158,7 @@ function ReceptionApp() {
         method: 'DELETE',
       });
       const data = await handleResponse(res);
+      warrantyRecordsCacheRef.current.delete(String(installDeleteRecord.id));
       setInstallRecords((prev) => prev.filter((item) => item.id !== installDeleteRecord.id));
       const label = installDeleteRecord.invoice_code || `#${installDeleteRecord.base_job_id}`;
       showToast(`🗑️ ${data.message || `Đã xóa đơn [${label}]!`}`, 'success');
@@ -1124,6 +1169,7 @@ function ReceptionApp() {
       setIsDeletingInstall(false);
     }
   };
+
   const INK_PRINTER_OPTIONS = [
     'DYE UV', 'MỰC CHÍNH HÃNG', 'CHUYỂN NHIỆT', 'IN PHIM', 'PREMIUM DYE',
     'MỰC PET', 'DYE INKTEK', 'PIGMENT UV', 'PIGMENT ART', 'PIGMENT CANON',
@@ -1136,18 +1182,51 @@ function ReceptionApp() {
     'In phun', 'In Laser', 'In kim', 'Cắt bế', 'Scan', 'Thiết bị điện', 'Thiết bị khác'
   ];
 
-  const [warrantyCatalog, setWarrantyCatalog] = useState({ loaded: false, printers: [], policies: [] });
+  // Khởi tạo tức thì danh mục từ localStorage (nếu có)
+  const [warrantyCatalog, setWarrantyCatalog] = useState(() => loadCachedWarrantyCatalog());
   const [warrantyModalRecord, setWarrantyModalRecord] = useState(null);
   const [isCreatingWarranty, setIsCreatingWarranty] = useState(false);
   const [isEditWarrantyMode, setIsEditWarrantyMode] = useState(false);
   const canSubmitWarrantyForm = isEditWarrantyMode ? canInstallWarrantyEdit : canInstallWarrantyCreate;
   const [loadingWarrantyOrderId, setLoadingWarrantyOrderId] = useState(null);
+  const [isLoadingWarrantyDetail, setIsLoadingWarrantyDetail] = useState(false);
+  const warrantyLoadReqRef = useRef(0);
+  const isWarrantyFormDirtyRef = useRef(false);
+
   const [warrantyHeader, setWarrantyHeader] = useState({
     customer_name: '',
     phone_number: '',
     purchase_date: new Date().toLocaleDateString('en-CA')
   });
   const [warrantyDevices, setWarrantyDevices] = useState([]);
+
+  // Tải ngầm / làm mới danh mục máy & gói BH theo TTL 15 phút khi vào tab KTLĐ
+  useEffect(() => {
+    if (activeWorkflow !== 'installation' || !canInstallWarranty) return;
+    const isFresh =
+      warrantyCatalog.loaded &&
+      Date.now() - (warrantyCatalog.cachedAt || 0) < WARRANTY_CATALOG_TTL_MS;
+    if (isFresh) return;
+
+    let cancelled = false;
+    fetch(`${API_BASE}/installations/warranty-options`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data) {
+          const nextPrinters = data.printers || [];
+          const nextPolicies = data.policies || [];
+          saveCachedWarrantyCatalog(nextPrinters, nextPolicies);
+          setWarrantyCatalog({
+            loaded: true,
+            printers: nextPrinters,
+            policies: nextPolicies,
+            cachedAt: Date.now(),
+          });
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [activeWorkflow, canInstallWarranty, warrantyCatalog.loaded, warrantyCatalog.cachedAt]);
 
   const normBrandKey = (str) =>
     removeAccents(String(str || '')).toLowerCase().replace(/[^a-z0-9]/g, '').trim();
@@ -1166,7 +1245,6 @@ function ReceptionApp() {
       .replace(/[^a-z0-9]/g, '')
       .trim();
 
-  // Lấy danh sách Hãng & Phân loại thực tế từ catalog (printers + warranty_policies)
   const { availableBrands, availableCategories } = useMemo(() => {
     const brandMap = new Map();
     const catMap = new Map();
@@ -1246,7 +1324,6 @@ function ReceptionApp() {
     if (modelHint) {
       const hintNorm = normBrandKey(modelHint);
 
-      // 1. Dò trong danh mục máy in (ưu tiên khớp dài nhất trước)
       const sortedPrinters = [...printers].sort(
         (a, b) => normBrandKey(b.model_code).length - normBrandKey(a.model_code).length
       );
@@ -1268,7 +1345,6 @@ function ReceptionApp() {
           category = resolveCategoryLabel(found.category, printers, policies);
         }
       } else {
-        // 2. Dò tên Hãng có trong danh mục nếu model chưa có trong bảng printers
         const knownBrands = Array.from(
           new Set(
             [...printers, ...policies]
@@ -1313,7 +1389,29 @@ function ReceptionApp() {
     return baseDev;
   };
 
-  // Nguyên tắc lọc gói BH: Lọc theo Hãng (brand) + Phân loại (category) (+ Tình trạng nếu gói có quy định)
+  const mapWarrantyRecordsToDevices = (recordsList, printers = warrantyCatalog.printers, policies = warrantyCatalog.policies) => {
+    return (recordsList || []).map((wr) => {
+      const rawModel = String(wr.model_name || '').trim();
+      const hasNewHead = /đầu phun mới/i.test(rawModel);
+      const cleanModel = rawModel.replace(/\s*-\s*Đầu phun mới\s*$/i, '').trim();
+      const brand = String(wr.brand_name || '').trim().toUpperCase();
+      return {
+        id: wr.id,
+        uid: String(wr.id),
+        serial_number: String(wr.serial_number || '').trim().toUpperCase(),
+        model_search: `${brand} ${cleanModel}`.trim(),
+        brand_name: brand,
+        model_name: cleanModel,
+        category: resolveCategoryLabel(wr.category || 'In phun', printers, policies),
+        condition: wr.condition || 'Máy mới',
+        new_head: hasNewHead,
+        ink_type: wr.ink_type || '',
+        policy_id: String(wr.policy_id || ''),
+        initial_counter: Number(wr.initial_counter || 0),
+      };
+    });
+  };
+
   const getFilteredPoliciesForDevice = (dev, policiesList) => {
     const devBrand = normBrandKey(dev.brand_name);
     const devCat = normCategoryKey(dev.category);
@@ -1324,7 +1422,6 @@ function ReceptionApp() {
     const universalCats = new Set(['', 'tatca', 'all', 'chung', 'apdungchung']);
     const universalConds = new Set(['', 'tatca', 'all', 'chung', 'khongphanbiet']);
 
-    // Lọc trước theo Phân loại + Tình trạng
     const byCatAndCond = (policiesList || []).filter((p) => {
       const polCat = normCategoryKey(p.category);
       const polCond = normConditionKey(p.condition);
@@ -1343,7 +1440,6 @@ function ReceptionApp() {
       return byCatAndCond;
     }
 
-    // Kiểm tra xem hãng này có gói riêng không
     const directMatches = byCatAndCond.filter((p) => {
       const polBrand = normBrandKey(p.brand_name);
       if (universalBrands.has(polBrand) || otherBrands.has(polBrand)) return false;
@@ -1356,12 +1452,10 @@ function ReceptionApp() {
     const universalMatches = byCatAndCond.filter((p) => universalBrands.has(normBrandKey(p.brand_name)));
     const otherMatches = byCatAndCond.filter((p) => otherBrands.has(normBrandKey(p.brand_name)));
 
-    // Nếu chọn "KHÁC" hoặc hãng chưa có gói riêng -> lấy gói "KHÁC" + gói "TẤT CẢ"
     if (otherBrands.has(devBrand) || directMatches.length === 0) {
       return [...otherMatches, ...universalMatches];
     }
 
-    // Hãng có gói riêng -> ưu tiên gói của Hãng đó + gói dùng chung "TẤT CẢ"
     return [...directMatches, ...universalMatches];
   };
 
@@ -1385,62 +1479,132 @@ function ReceptionApp() {
     if (editMode && !canInstallWarrantyEdit && !canInstallWarrantyDelete) {
       return showToast("⛔ Bạn hoặc phòng ban của bạn không có quyền xem/sửa/xóa phiếu bảo hành!", "error");
     }
+
+    const reqId = ++warrantyLoadReqRef.current;
+    isWarrantyFormDirtyRef.current = false;
     setWarrantyFormError('');
     let printers = warrantyCatalog.printers;
     let policies = warrantyCatalog.policies;
 
-    setLoadingWarrantyOrderId(record.id);
-    try {
-      if (!warrantyCatalog.loaded) {
-        const res = await fetch(`${API_BASE}/installations/warranty-options`);
-        const data = await handleResponse(res);
-        printers = data.printers || [];
-        policies = data.policies || [];
-        setWarrantyCatalog({ loaded: true, printers, policies });
+    // CHẾ ĐỘ SỬA PHIẾU BH
+    if (editMode) {
+      const orderKey = String(record.id);
+      const cachedList =
+        (Array.isArray(record.warranty_records) && record.warranty_records.length > 0
+          ? record.warranty_records
+          : warrantyRecordsCacheRef.current.get(orderKey)) || null;
+
+      setIsEditWarrantyMode(true);
+
+      // 1. Nếu có sẵn trong Cache / dữ liệu gộp từ Backend -> Mở tức thì 0ms với đầy đủ dữ liệu
+      if (cachedList && cachedList.length > 0) {
+        const firstW = cachedList[0];
+        setWarrantyHeader({
+          customer_name: firstW.customer_name || record.customer_name || '',
+          phone_number: firstW.phone_number || record.phone || '',
+          purchase_date: String(firstW.purchase_date || '').slice(0, 10) || new Date().toLocaleDateString('en-CA'),
+        });
+        setWarrantyDevices(mapWarrantyRecordsToDevices(cachedList, printers, policies));
+        setIsLoadingWarrantyDetail(false);
+        setWarrantyModalRecord(record);
+
+        // Chạy SWR kiểm tra ngầm ở hậu trường (không khóa nút Lưu)
+        (async () => {
+          try {
+            const optionsPromise = warrantyCatalog.loaded
+              ? Promise.resolve({ printers, policies })
+              : fetch(`${API_BASE}/installations/warranty-options`).then(handleResponse);
+            const warrantiesPromise = fetch(`${API_BASE}/installations/${record.id}/warranties`).then(handleResponse);
+
+            const [optData, wData] = await Promise.all([optionsPromise, warrantiesPromise]);
+            if (reqId !== warrantyLoadReqRef.current) return;
+
+            if (!warrantyCatalog.loaded) {
+              printers = optData.printers || [];
+              policies = optData.policies || [];
+              saveCachedWarrantyCatalog(printers, policies);
+              setWarrantyCatalog({ loaded: true, printers, policies, cachedAt: Date.now() });
+            }
+
+            const freshList = wData.records || [];
+            if (freshList.length > 0) {
+              warrantyRecordsCacheRef.current.set(orderKey, freshList);
+              // Chỉ cập nhật UI nếu người dùng chưa gõ sửa trên form
+              if (!isWarrantyFormDirtyRef.current) {
+                const fW = freshList[0];
+                setWarrantyHeader({
+                  customer_name: fW.customer_name || record.customer_name || '',
+                  phone_number: fW.phone_number || record.phone || '',
+                  purchase_date: String(fW.purchase_date || '').slice(0, 10) || new Date().toLocaleDateString('en-CA'),
+                });
+                setWarrantyDevices(mapWarrantyRecordsToDevices(freshList, printers, policies));
+              }
+            }
+          } catch {}
+        })();
+        return;
       }
 
-      if (editMode) {
-        const wRes = await fetch(`${API_BASE}/installations/${record.id}/warranties`);
-        const wData = await handleResponse(wRes);
+      // 2. Trường hợp chưa có cache (khi chưa cập nhật backend gộp): Mở modal ngay 0ms + skeleton
+      setIsLoadingWarrantyDetail(true);
+      setWarrantyHeader({
+        customer_name: record.customer_name || '',
+        phone_number: record.phone || '',
+        purchase_date: new Date().toLocaleDateString('en-CA'),
+      });
+      setWarrantyDevices([]);
+      setWarrantyModalRecord(record);
+
+      try {
+        const optionsPromise = warrantyCatalog.loaded
+          ? Promise.resolve({ printers, policies })
+          : fetch(`${API_BASE}/installations/warranty-options`).then(handleResponse);
+
+        const warrantiesPromise = fetch(`${API_BASE}/installations/${record.id}/warranties`).then(handleResponse);
+
+        const [optData, wData] = await Promise.all([optionsPromise, warrantiesPromise]);
+        if (reqId !== warrantyLoadReqRef.current) return;
+
+        if (!warrantyCatalog.loaded) {
+          printers = optData.printers || [];
+          policies = optData.policies || [];
+          saveCachedWarrantyCatalog(printers, policies);
+          setWarrantyCatalog({ loaded: true, printers, policies, cachedAt: Date.now() });
+        }
+
         const existingList = wData.records || [];
         if (existingList.length === 0) {
+          setWarrantyModalRecord(null);
           showToast('⚠️ Không tìm thấy phiếu bảo hành liên kết để mở!', 'error');
           return;
         }
 
-        const mappedDevices = existingList.map((wr) => {
-          const rawModel = String(wr.model_name || '').trim();
-          const hasNewHead = /đầu phun mới/i.test(rawModel);
-          const cleanModel = rawModel.replace(/\s*-\s*Đầu phun mới\s*$/i, '').trim();
-          const brand = String(wr.brand_name || '').trim().toUpperCase();
-          return {
-            id: wr.id,
-            uid: String(wr.id),
-            serial_number: String(wr.serial_number || '').trim().toUpperCase(),
-            model_search: `${brand} ${cleanModel}`.trim(),
-            brand_name: brand,
-            model_name: cleanModel,
-            category: resolveCategoryLabel(wr.category || 'In phun', printers, policies),
-            condition: wr.condition || 'Máy mới',
-            new_head: hasNewHead,
-            ink_type: wr.ink_type || '',
-            policy_id: String(wr.policy_id || ''),
-            initial_counter: Number(wr.initial_counter || 0),
-          };
-        });
-
+        warrantyRecordsCacheRef.current.set(orderKey, existingList);
         const firstW = existingList[0];
         setWarrantyHeader({
           customer_name: firstW.customer_name || record.customer_name || '',
           phone_number: firstW.phone_number || record.phone || '',
           purchase_date: String(firstW.purchase_date || '').slice(0, 10) || new Date().toLocaleDateString('en-CA'),
         });
-        setWarrantyDevices(mappedDevices);
-        setIsEditWarrantyMode(true);
-        setWarrantyModalRecord(record);
-        return;
+        setWarrantyDevices(mapWarrantyRecordsToDevices(existingList, printers, policies));
+      } catch (err) {
+        if (reqId === warrantyLoadReqRef.current) {
+          setWarrantyFormError(err.message || 'Không tải được chi tiết phiếu bảo hành');
+          showToast(`⚠️ ${err.message}`, 'error');
+        }
+      } finally {
+        if (reqId === warrantyLoadReqRef.current) {
+          setIsLoadingWarrantyDetail(false);
+        }
       }
+      return;
+    }
 
+    // CHẾ ĐỘ TẠO MỚI PHIẾU BH
+    setIsEditWarrantyMode(false);
+    setIsLoadingWarrantyDetail(false);
+
+    const buildAndOpenCreate = (catPrinters, catPolicies) => {
       const serials = String(record.serial_number || '')
         .split(',')
         .map((s) => s.trim().toUpperCase())
@@ -1448,8 +1612,8 @@ function ReceptionApp() {
 
       const initialDevices =
         serials.length > 0
-          ? serials.map((sn) => buildDeviceItem(sn, record.model_hint || '', printers, policies))
-          : [buildDeviceItem('', record.model_hint || '', printers, policies)];
+          ? serials.map((sn) => buildDeviceItem(sn, record.model_hint || '', catPrinters, catPolicies))
+          : [buildDeviceItem('', record.model_hint || '', catPrinters, catPolicies)];
 
       setWarrantyHeader({
         customer_name: record.customer_name || '',
@@ -1457,8 +1621,23 @@ function ReceptionApp() {
         purchase_date: new Date().toLocaleDateString('en-CA'),
       });
       setWarrantyDevices(initialDevices);
-      setIsEditWarrantyMode(false);
       setWarrantyModalRecord(record);
+    };
+
+    if (warrantyCatalog.loaded) {
+      buildAndOpenCreate(printers, policies);
+      return;
+    }
+
+    setLoadingWarrantyOrderId(record.id);
+    try {
+      const res = await fetch(`${API_BASE}/installations/warranty-options`);
+      const data = await handleResponse(res);
+      printers = data.printers || [];
+      policies = data.policies || [];
+      saveCachedWarrantyCatalog(printers, policies);
+      setWarrantyCatalog({ loaded: true, printers, policies, cachedAt: Date.now() });
+      buildAndOpenCreate(printers, policies);
     } catch (err) {
       showToast(`⚠️ ${err.message}`, 'error');
     } finally {
@@ -1487,6 +1666,13 @@ function ReceptionApp() {
       const data = await handleResponse(res);
       const remainingRecords = data.records || [];
       const remainingSns = remainingRecords.map((x) => x.serial_number).filter(Boolean).join(', ');
+      const orderKey = String(warrantyModalRecord.id);
+
+      if (remainingRecords.length > 0) {
+        warrantyRecordsCacheRef.current.set(orderKey, remainingRecords);
+      } else {
+        warrantyRecordsCacheRef.current.delete(orderKey);
+      }
 
       setWarrantyDevices((prev) => prev.filter((x) => String(x.id) !== String(dev.id)));
       setInstallRecords((prev) =>
@@ -1495,6 +1681,7 @@ function ReceptionApp() {
           return {
             ...item,
             warranty_record_id: remainingRecords[0]?.id || null,
+            warranty_records: remainingRecords,
             serial_number: remainingSns || item.serial_number,
             ...(remainingRecords.length === 0
               ? { warranty_created_by: null, warranty_updated_by: null }
@@ -1557,6 +1744,27 @@ function ReceptionApp() {
       });
       const data = await handleResponse(res);
       const allSns = payload.items.map((x) => x.serial_number).join(', ');
+      const orderKey = String(warrantyModalRecord.id);
+
+      // Cập nhật đồng bộ SWR Cache & dữ liệu gộp ngay sau khi lưu
+      const savedRecords = Array.isArray(data.records) && data.records.length > 0
+        ? data.records
+        : payload.items.map((it, i) => ({
+            id: it.id || `temp_${i}`,
+            customer_name: payload.customer_name,
+            phone_number: payload.phone_number,
+            purchase_date: payload.purchase_date,
+            serial_number: it.serial_number,
+            brand_name: it.brand_name,
+            model_name: it.new_head ? `${it.model_name} - Đầu phun mới` : it.model_name,
+            category: it.category,
+            condition: it.condition,
+            ink_type: it.ink_type,
+            policy_id: it.policy_id,
+            initial_counter: it.initial_counter,
+          }));
+
+      warrantyRecordsCacheRef.current.set(orderKey, savedRecords);
 
       setInstallRecords((prev) =>
         prev.map((item) =>
@@ -1566,7 +1774,8 @@ function ReceptionApp() {
                 customer_name: payload.customer_name,
                 phone: payload.phone_number,
                 serial_number: allSns,
-                warranty_record_id: data.records?.[0]?.id || item.warranty_record_id || 'created',
+                warranty_record_id: savedRecords[0]?.id || item.warranty_record_id || 'created',
+                warranty_records: savedRecords,
                 ...(data.warranty_created_by ? { warranty_created_by: data.warranty_created_by } : {}),
                 ...(data.warranty_updated_by ? { warranty_updated_by: data.warranty_updated_by } : {}),
                 ...(data.warranty_edit_log ? { warranty_edit_log: data.warranty_edit_log } : {}),
@@ -1586,12 +1795,12 @@ function ReceptionApp() {
   };
 
   const updateWarrantyDevice = (uid, patch) => {
+    isWarrantyFormDirtyRef.current = true;
     setWarrantyDevices((prev) =>
       prev.map((dev) => {
         if (dev.uid !== uid) return dev;
         const updated = { ...dev, ...patch };
 
-        // Đồng bộ thông minh giữa Phân loại <-> Loại mực
         if (patch.category !== undefined) {
           const catKey = normCategoryKey(patch.category);
           if (catKey === 'catbe' || catKey === 'scan') {
@@ -1624,7 +1833,6 @@ function ReceptionApp() {
           updated.new_head = false;
         }
 
-        // Lọc lại gói bảo hành theo Hãng + Phân loại mới
         const matched = getFilteredPoliciesForDevice(updated, warrantyCatalog.policies);
         if (updated.policy_id && !matched.some((p) => String(p.id) === String(updated.policy_id))) {
           updated.policy_id = matched.length === 1 ? String(matched[0].id) : '';
@@ -1639,6 +1847,7 @@ function ReceptionApp() {
   };
 
   const handleDeviceModelSearch = (uid, rawVal) => {
+    isWarrantyFormDirtyRef.current = true;
     const clean = normBrandKey(rawVal);
     const matched = warrantyCatalog.printers.find(
       (p) => normBrandKey(`${p.brand_name || ''} ${p.model_code || ''}`) === clean
@@ -1677,12 +1886,12 @@ function ReceptionApp() {
     <div className="w-full flex flex-col h-[calc(100vh-140px)] max-w-full">
       {toast && (
         <div className={`fixed top-16 right-4 z-[100] p-4 rounded-xl shadow-2xl border flex items-center gap-3 ${
-		  toast.type === 'error'
-			? 'bg-rose-950 border-rose-500 text-rose-100'
-			: 'bg-emerald-950 border-emerald-500 text-emerald-100'
-		}`}>
-		  <span className="text-sm font-semibold">{toast.message}</span>
-		</div>
+          toast.type === 'error'
+            ? 'bg-rose-950 border-rose-500 text-rose-100'
+            : 'bg-emerald-950 border-emerald-500 text-emerald-100'
+        }`}>
+          <span className="text-sm font-semibold">{toast.message}</span>
+        </div>
       )}
 
       {/* THANH TÌM KIẾM, TOGGLE MENU & TAB MOBILE */}
@@ -2019,7 +2228,7 @@ function ReceptionApp() {
                       const cleanPhone = normalizePhoneDigits(r.phone);
                       const isCompleted = (r.status || '').toLowerCase() === 'completed';
                       const hasWarranty = Boolean(r.warranty_record_id);
-					  const canDeleteInstall = canDeleteTicket && canDeleteInstallationOrder(r);
+                      const canDeleteInstall = canDeleteTicket && canDeleteInstallationOrder(r);
 
                       return (
                         <div key={r.id} className="bg-[#162036] rounded-lg p-3 border border-slate-700 hover:border-slate-500 transition-colors shadow-sm relative">
@@ -2103,19 +2312,19 @@ function ReceptionApp() {
                                 <span className="text-amber-200">{r.assignee_name}</span>
                               </div>
                             )}
-							{(r.warranty_created_by || r.warranty_updated_by || r.updated_by) && (
-							  <div className="pt-1 border-t border-slate-700/50 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-slate-400">
-								{r.warranty_created_by && (
-								  <span>Tạo BH: <strong className="text-emerald-300">{r.warranty_created_by}</strong></span>
-								)}
-								{r.warranty_updated_by && (
-								  <span>Sửa BH: <strong className="text-sky-300">{r.warranty_updated_by}</strong></span>
-								)}
-								{!r.warranty_updated_by && r.updated_by && (
-								  <span>Cập nhật: <strong className="text-sky-300">{r.updated_by}</strong></span>
-								)}
-							  </div>
-							)}
+                            {(r.warranty_created_by || r.warranty_updated_by || r.updated_by) && (
+                              <div className="pt-1 border-t border-slate-700/50 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-slate-400">
+                                {r.warranty_created_by && (
+                                  <span>Tạo BH: <strong className="text-emerald-300">{r.warranty_created_by}</strong></span>
+                                )}
+                                {r.warranty_updated_by && (
+                                  <span>Sửa BH: <strong className="text-sky-300">{r.warranty_updated_by}</strong></span>
+                                )}
+                                {!r.warranty_updated_by && r.updated_by && (
+                                  <span>Cập nhật: <strong className="text-sky-300">{r.updated_by}</strong></span>
+                                )}
+                              </div>
+                            )}
                           </div>
 
                           <div className="mt-3 flex gap-1.5 pt-2.5 border-t border-slate-700/50">
@@ -2180,6 +2389,7 @@ function ReceptionApp() {
                         </div>
                       );
                     }
+
                     const status = (r.status || '').toLowerCase();
                     const process = (r.current_process || 'repair').toLowerCase();
                     const storageStatus = (r.storage_status || '').toLowerCase();
@@ -2193,7 +2403,7 @@ function ReceptionApp() {
 
                     const canDelete = canDeleteTicket;
                     const smsSentTime = formatSmsTime(r.sms_sent_at || sentSmsMap[String(r.id || r.code)]);
-					const linkSentTime = formatSmsTime(r.link_sent_at || sentLinkMap[String(r.id || r.code)]);
+                    const linkSentTime = formatSmsTime(r.link_sent_at || sentLinkMap[String(r.id || r.code)]);
                     const isCopied = copiedTicketId === r.id;
                     const cleanPhone = normalizePhoneDigits(r.phone);
 
@@ -2279,7 +2489,6 @@ function ReceptionApp() {
 
                         <h4 className="font-bold text-sm text-white">{r.customer_name}</h4>
 
-                        {/* SỐ ĐIỆN THOẠI + COPY SĐT + MỞ CHAT ZALO */}
                         {cleanPhone && (
                           <div className="flex flex-wrap items-center gap-1.5 mt-1">
                             <a
@@ -2320,27 +2529,26 @@ function ReceptionApp() {
                         )}
 
                         <div className="mt-2 text-[11px] bg-black/20 p-2 rounded border border-slate-700/50 space-y-1">
-						  <div>
-						    <span className="text-gray-400">Ghi chú: </span>
-						    <span className="text-amber-100 font-medium">
-							  {r.note && !['chưa ghi chú', 'chưa ghi nhận'].includes(r.note.trim().toLowerCase()) ? r.note : ''}
-							</span>
-						  </div>
-						  {r.received_note && (
-						    <div>
-						      <span className="text-gray-400">Nhận máy: </span>
-						      <span className="text-slate-300">{r.received_note}</span>
-						    </div>
-						  )}
-						  {r.address && (
-						    <div>
-						      <span className="text-gray-400">{process === 'delivery' ? 'Chành xe / ĐC: ' : 'Thông tin: '}</span>
-						      <span className="text-sky-300">{r.address}</span>
-						    </div>
-						  )}
-						</div>
+                          <div>
+                            <span className="text-gray-400">Ghi chú: </span>
+                            <span className="text-amber-100 font-medium">
+                              {r.note && !['chưa ghi chú', 'chưa ghi nhận'].includes(r.note.trim().toLowerCase()) ? r.note : ''}
+                            </span>
+                          </div>
+                          {r.received_note && (
+                            <div>
+                              <span className="text-gray-400">Nhận máy: </span>
+                              <span className="text-slate-300">{r.received_note}</span>
+                            </div>
+                          )}
+                          {r.address && (
+                            <div>
+                              <span className="text-gray-400">{process === 'delivery' ? 'Chành xe / ĐC: ' : 'Thông tin: '}</span>
+                              <span className="text-sky-300">{r.address}</span>
+                            </div>
+                          )}
+                        </div>
 
-                        {/* THANH HÀNH ĐỘNG: SỬA + SMS CHỐNG GỬI TRÙNG + CHIA SẺ LINK */}
                         <div className="mt-3 flex gap-1.5 pt-3 border-t border-slate-700/50">
                           <button
                             onClick={() => openEditModal(r)}
@@ -2443,7 +2651,8 @@ function ReceptionApp() {
           </div>
         </div>
       )}
-	  {/* MODAL XÁC NHẬN XÓA ĐƠN KỸ THUẬT LẮP ĐẶT */}
+
+      {/* MODAL XÁC NHẬN XÓA ĐƠN KỸ THUẬT LẮP ĐẶT */}
       {installDeleteRecord && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
           <div className="bg-[#0e1424] max-w-sm w-full p-5 border border-rose-500/50 rounded-xl shadow-2xl space-y-4">
@@ -2506,6 +2715,7 @@ function ReceptionApp() {
           </div>
         </div>
       )}
+
       {/* MODAL TRẢ MÁY */}
       {returnModalRecord && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
@@ -2563,6 +2773,7 @@ function ReceptionApp() {
           </div>
         </div>
       )}
+
       {/* MODAL CHUẨN HÓA ĐƠN LẮP ĐẶT */}
       {installEditRecord && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
@@ -2638,7 +2849,7 @@ function ReceptionApp() {
         </div>
       )}
 
-      {/* MODAL TẠO PHIẾU BẢO HÀNH TỪ ĐƠN KỸ THUẬT LẮP ĐẶT */}
+      {/* MODAL TẠO / SỬA PHIẾU BẢO HÀNH TỪ ĐƠN KỸ THUẬT LẮP ĐẶT */}
       {warrantyModalRecord && (
         <>
           <div
@@ -2694,7 +2905,10 @@ function ReceptionApp() {
                         type="text"
                         required
                         value={warrantyHeader.customer_name}
-                        onChange={(e) => setWarrantyHeader({ ...warrantyHeader, customer_name: e.target.value })}
+                        onChange={(e) => {
+                          isWarrantyFormDirtyRef.current = true;
+                          setWarrantyHeader({ ...warrantyHeader, customer_name: e.target.value });
+                        }}
                         className="w-full h-9 px-2.5 bg-slate-900 border border-slate-700 rounded-md font-semibold text-white focus:border-sky-500 outline-none"
                       />
                     </div>
@@ -2704,7 +2918,10 @@ function ReceptionApp() {
                         type="text"
                         required
                         value={warrantyHeader.phone_number}
-                        onChange={(e) => setWarrantyHeader({ ...warrantyHeader, phone_number: e.target.value })}
+                        onChange={(e) => {
+                          isWarrantyFormDirtyRef.current = true;
+                          setWarrantyHeader({ ...warrantyHeader, phone_number: e.target.value });
+                        }}
                         className="w-full h-9 px-2.5 bg-slate-900 border border-slate-700 rounded-md font-mono font-semibold text-white focus:border-sky-500 outline-none"
                       />
                     </div>
@@ -2714,7 +2931,10 @@ function ReceptionApp() {
                         type="date"
                         required
                         value={warrantyHeader.purchase_date}
-                        onChange={(e) => setWarrantyHeader({ ...warrantyHeader, purchase_date: e.target.value })}
+                        onChange={(e) => {
+                          isWarrantyFormDirtyRef.current = true;
+                          setWarrantyHeader({ ...warrantyHeader, purchase_date: e.target.value });
+                        }}
                         className="w-full h-9 px-2.5 bg-slate-900 border border-slate-700 rounded-md font-mono text-white focus:border-sky-500 outline-none"
                       />
                     </div>
@@ -2726,15 +2946,16 @@ function ReceptionApp() {
                   <span className="font-bold uppercase tracking-wide text-gray-400">
                     Danh sách thiết bị bảo hành ({warrantyDevices.length} máy)
                   </span>
-                  {canSubmitWarrantyForm && (
+                  {canSubmitWarrantyForm && !isLoadingWarrantyDetail && (
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        isWarrantyFormDirtyRef.current = true;
                         setWarrantyDevices((prev) => [
                           ...prev,
                           buildDeviceItem('', warrantyModalRecord.model_hint || '', warrantyCatalog.printers, warrantyCatalog.policies),
-                        ])
-                      }
+                        ]);
+                      }}
                       className="shrink-0 px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-lg font-bold transition"
                     >
                       + Thêm máy
@@ -2754,6 +2975,21 @@ function ReceptionApp() {
                     <option key={i} value={b} />
                   ))}
                 </datalist>
+
+                {isLoadingWarrantyDetail && (
+                  <div className="p-4 bg-slate-800/40 border border-slate-700 rounded-lg space-y-3 animate-pulse">
+                    <div className="flex items-center gap-2 text-sky-400 font-semibold">
+                      <i className="fa-solid fa-spinner animate-spin"></i>
+                      <span>Đang tải chi tiết thiết bị & gói bảo hành đã cấp...</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="h-9 bg-slate-900/90 rounded-md"></div>
+                      <div className="h-9 bg-slate-900/90 rounded-md"></div>
+                      <div className="h-9 bg-slate-900/90 rounded-md"></div>
+                      <div className="h-9 bg-slate-900/90 rounded-md"></div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Danh sách từng máy */}
                 <div className="space-y-3">
@@ -2787,7 +3023,10 @@ function ReceptionApp() {
                             {!dev.id && warrantyDevices.length > 1 && (
                               <button
                                 type="button"
-                                onClick={() => setWarrantyDevices((prev) => prev.filter((x) => x.uid !== dev.uid))}
+                                onClick={() => {
+                                  isWarrantyFormDirtyRef.current = true;
+                                  setWarrantyDevices((prev) => prev.filter((x) => x.uid !== dev.uid));
+                                }}
                                 className="text-rose-400 font-bold hover:underline"
                               >
                                 Xóa máy
@@ -2991,7 +3230,7 @@ function ReceptionApp() {
                   <button
                     type="submit"
                     form="warrantyForm"
-                    disabled={isCreatingWarranty}
+                    disabled={isCreatingWarranty || isLoadingWarrantyDetail}
                     className="min-h-[42px] px-5 py-2 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white rounded-full text-xs font-bold shadow-lg shadow-emerald-950/60 transition disabled:opacity-50 whitespace-nowrap flex items-center gap-1.5"
                   >
                     <i className={`fa-solid ${isCreatingWarranty ? 'fa-spinner animate-spin' : 'fa-check'}`}></i>

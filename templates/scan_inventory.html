@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>{{ page_title|default("Barcode To Sheet · Nhập Kho Thiết Bị") }}</title>
+<title>{{ page_title|default("Barcode To Excel · Nhập Kho Thiết Bị") }}</title>
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -464,7 +464,7 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
     <div class="bts-topbar">
         <div class="d-flex align-items-center gap-2 overflow-hidden">
             <a href="/" class="bts-icon-btn" title="Trang chủ"><i class="fa-solid fa-arrow-left"></i></a>
-            <span class="fw-bold fs-5 text-truncate">Barcode To Sheet</span>
+            <span class="fw-bold fs-5 text-truncate">Barcode To Excel</span>
         </div>
         <button type="button" class="bts-icon-btn" onclick="openSettingsModal()" title="Cài đặt">
             <i class="fa-solid fa-gear"></i>
@@ -866,7 +866,7 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
             let page = 1;
             let totalPages = 1;
             while (page <= totalPages && page <= 15) {
-                const res = await fetch(`/api/inventory/printers?page=${page}&page_size=100`);
+                const res = await fetch(`/api/inventory/printers?page=${page}&page_size=1000`);
                 if (!res.ok) break;
                 const json = await res.json();
                 all = all.concat(json.data || []);
@@ -1211,7 +1211,10 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
         if (!sh) return;
         const tbody = document.getElementById('ws-table-body');
         const unsynced = sh.items.filter(i => i.status !== 'saved').length;
-        document.getElementById('ws-unsynced-count').textContent = unsynced;
+        const unsyncedEl = document.getElementById('ws-unsynced-count');
+        if (unsyncedEl) {
+            unsyncedEl.textContent = unsynced;
+        }
 
         if (sh.items.length === 0) {
             tbody.innerHTML = `<tr><td colspan="4" class="text-center py-5 text-muted">Chưa có dòng dữ liệu nào. Bấm nút quét mã bên dưới để bắt đầu.</td></tr>`;
@@ -1476,14 +1479,18 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
     // ==========================================
     // ĐỒNG BỘ LÊN SUPABASE (LƯU TOÀN BỘ THIẾT BỊ KHÔNG RÀNG BUỘC)
     // ==========================================
+    // ==========================================
+    // ĐỒNG BỘ LÊN SUPABASE (LƯU TOÀN BỘ THIẾT BỊ KHÔNG RÀNG BUỘC)
+    // ==========================================
     window.syncCurrentSheet = async function() {
         const sh = getActiveSheet();
         if (!sh) return;
         const pending = sh.items.filter(i => i.status !== 'saved');
         if (pending.length === 0) return showToast('Tất cả dòng đã đồng bộ lên DB!', 'info');
 
-        // Thử gắn kèm printer_id nếu khớp danh mục máy in, không khớp vẫn gửi model_name lưu tự do
-        await preloadPrintersInBackground();
+        if (!cachedPrinters.length) {
+            await preloadPrintersInBackground();
+        }
         pending.forEach(item => {
             if (!item.printer_id) {
                 item.printer_id = matchPrinterIdSync(item.model_display);
@@ -1518,7 +1525,6 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
                 if (map[item.serial_number]) item.status = map[item.serial_number].status;
             });
             saveSheets();
-            renderWorkspaceTable();
 
             const sum = data.summary || {};
             if (!sum.duplicate && !sum.error) {
@@ -1535,6 +1541,7 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
             btn.disabled = false;
             const left = sh.items.filter(i => i.status !== 'saved').length;
             btn.innerHTML = `<i class="fa-solid fa-cloud-arrow-up me-1"></i>Lưu DB (<span id="ws-unsynced-count">${left}</span>)`;
+            renderWorkspaceTable();
         }
     };
 

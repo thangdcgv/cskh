@@ -1017,14 +1017,22 @@ html.light-theme .text-rose-100 { color: #9f1239 !important; }
     <span>Kho máy dọn</span>
   </a>
 
-  <!-- Tra cứu -->
-  <a href="/tracking" class="nav-item {% if '/tracking' in current_path %}active{% endif %}">
+  <!-- Nhập hàng (Phân quyền động qua RBAC) -->
+  {% set _u = current_user if current_user is defined else (user if user is defined else none) %}
+  {% if _u and can_access('inventory_scan', _u) %}
+  <a href="/inventory/scan" class="nav-item {% if '/inventory' in current_path %}active{% endif %}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <circle cx="11" cy="11" r="8"></circle>
-      <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+      <path d="M3 7V5a2 2 0 0 1 2-2h2"></path>
+      <path d="M17 3h2a2 2 0 0 1 2 2v2"></path>
+      <path d="M21 17v2a2 2 0 0 1-2 2h-2"></path>
+      <path d="M7 21H5a2 2 0 0 1-2-2v-2"></path>
+      <line x1="7" y1="8" x2="7" y2="16"></line>
+      <line x1="12" y1="8" x2="12" y2="16"></line>
+      <line x1="17" y1="8" x2="17" y2="16"></line>
     </svg>
-    <span>Tra cứu</span>
+    <span>Nhập hàng</span>
   </a>
+  {% endif %}
 
   <!-- Cài đặt — Hiện cho Admin / Super Admin / System Admin -->
   {% if user_role in ['admin', 'super admin', 'system admin'] or not user_role %}

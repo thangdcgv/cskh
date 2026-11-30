@@ -50,6 +50,7 @@
     role: "{{ current_user.get('role', '') if current_user else '' }}",
     department: "{{ current_user.get('department', '') if current_user else '' }}"
   };
+  window.DEFAULT_WORKFLOW = "{{ default_workflow | default('', true) }}";
 </script>
 
 {% raw %}
@@ -89,6 +90,62 @@ const handleResponse = async (res) => {
 const removeAccents = (str) => {
   if (!str) return '';
   return str.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
+};
+
+const VALID_WORKFLOW_IDS = new Set(['repair', 'storage', 'delivery', 'installation', 'all']);
+
+const resolveInitialWorkflow = () => {
+  // 1. Ưu tiên tham số URL nếu mở từ link tắt (?workflow=installation hoặc ?tab=installation)
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const urlWf = (params.get('workflow') || params.get('tab') || '').trim().toLowerCase();
+    if (VALID_WORKFLOW_IDS.has(urlWf)) return urlWf;
+  } catch {}
+
+  // 2. Nếu server truyền sẵn default_workflow
+  const serverWf = String(window.DEFAULT_WORKFLOW || '').trim().toLowerCase();
+  if (VALID_WORKFLOW_IDS.has(serverWf)) return serverWf;
+
+  // 3. Tự động định tuyến theo Phòng ban (department), Vai trò (role) & Quyền hạn
+  const user = window.CURRENT_USER || {};
+  const deptNorm = removeAccents(String(user.department || '')).toLowerCase().trim();
+  const roleNorm = removeAccents(String(user.role || '')).toLowerCase().trim();
+  const isAdminOrManager = ['admin', 'superadmin', 'owner', 'giam doc', 'quan ly'].some(
+    (k) => roleNorm === k || roleNorm.includes(k)
+  );
+
+  // Nhân viên Kỹ thuật lắp đặt (KTLĐ)
+  const isInstallStaff =
+    deptNorm.includes('lap dat') ||
+    deptNorm.includes('ktld') ||
+    deptNorm.includes('installation') ||
+    roleNorm.includes('ktld') ||
+    roleNorm.includes('installer') ||
+    roleNorm.includes('installation');
+
+  if (isInstallStaff) return 'installation';
+
+  // User không phải Admin/Quản lý nhưng được cấp quyền bảo hành KTLĐ -> vào thẳng KTLĐ
+  if (!isAdminOrManager && window.CAN_INSTALL_WARRANTY) {
+    return 'installation';
+  }
+
+  // Các bộ phận chuyên trách khác (nếu có)
+  if (deptNorm.includes('giao nhan') || roleNorm.includes('delivery') || roleNorm.includes('shipper')) {
+    return 'delivery';
+  }
+  if (deptNorm.includes('luu kho') || deptNorm === 'kho' || roleNorm.includes('storage')) {
+    return 'storage';
+  }
+
+  // 4. Với Admin / Lễ tân đa quy trình: khôi phục tab thao tác gần nhất của chính tài khoản đó
+  try {
+    const userKey = user.id || user.username || 'guest';
+    const savedWf = (localStorage.getItem(`reception_last_wf_${userKey}`) || '').trim().toLowerCase();
+    if (VALID_WORKFLOW_IDS.has(savedWf)) return savedWf;
+  } catch {}
+
+  return 'repair';
 };
 
 const normalizePhoneDigits = (phone) => {
@@ -172,7 +229,29 @@ function ReceptionApp() {
   const [installRecords, setInstallRecords] = useState([]);
   const [hotlinePhone, setHotlinePhone] = useState('');
   const [trackingDomain, setTrackingDomain] = useState('https://cskh-nu.vercel.app');
-  const [activeWorkflow, setActiveWorkflow] = useState('repair');
+  const [activeWorkflow, setActiveWorkflow] = useState(() => resolveInitialWorkflow());
+  const mobileTabRefs = useRef({});
+
+  const handleSelectWorkflow = useCallback((wfId) => {
+    setActiveWorkflow(wfId);
+    try {
+      const user = window.CURRENT_USER || {};
+      const userKey = user.id || user.username || 'guest';
+      localStorage.setItem(`reception_last_wf_${userKey}`, wfId);
+
+      const url = new URL(window.location.href);
+      url.searchParams.set('workflow', wfId);
+      window.history.replaceState({}, '', url.toString());
+    } catch {}
+  }, []);
+
+  // Tự cuộn thanh tab ngang trên điện thoại để tab KTLĐ không bị khuất bên phải
+  useEffect(() => {
+    const activeEl = mobileTabRefs.current[activeWorkflow];
+    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  }, [activeWorkflow]);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
 
   const [sentSmsMap, setSentSmsMap] = useState(() => {
@@ -1865,11 +1944,13 @@ function ReceptionApp() {
           )}
         </div>
 
+        {/* Tab Mobile */}
         <div className="md:hidden flex gap-2 overflow-x-auto pb-1 hide-scrollbar">
           {WORKFLOWS.map(wf => (
             <button
               key={wf.id}
-              onClick={() => setActiveWorkflow(wf.id)}
+              ref={(el) => { mobileTabRefs.current[wf.id] = el; }}
+              onClick={() => handleSelectWorkflow(wf.id)}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap flex items-center gap-1.5 border transition-all ${
                 activeWorkflow === wf.id ? 'bg-sky-600 border-sky-400 text-white shadow-md' : 'bg-[#0f1424] border-slate-800 text-gray-400 hover:text-white'
               }`}
@@ -1898,7 +1979,7 @@ function ReceptionApp() {
                 return (
                   <button
                     key={wf.id}
-                    onClick={() => setActiveWorkflow(wf.id)}
+                    onClick={() => handleSelectWorkflow(wf.id)}
                     className={`w-full p-2.5 rounded-lg text-xs font-bold flex items-center justify-between transition-all border ${
                       isActive ? 'bg-sky-600/20 border-sky-500/50 text-sky-300 shadow-inner' : 'border-transparent text-gray-400 hover:bg-slate-800/60 hover:text-slate-200'
                     }`}

@@ -732,9 +732,9 @@ async def _process_repair_webhook(
             update_payload["repair_result"] = "failed"
             cancel_parts = []
             if base_failed_reason:
-                cancel_parts.append(f"Lý do: {base_failed_reason}")
+                cancel_parts.append(f"{base_failed_reason}")
             if base_failed_note:
-                cancel_parts.append(f"Ghi chú: {base_failed_note}")
+                cancel_parts.append(f"{base_failed_note}")
             cancel_str = " - ".join(cancel_parts) if cancel_parts else "KTV báo hủy sửa"
             update_payload["failure_reason"] = cancel_str
 
@@ -761,16 +761,16 @@ async def _process_repair_webhook(
         if base_failed_reason or base_failed_note:
             revert_parts = []
             if base_failed_reason:
-                revert_parts.append(f"Lý do lùi bước: {base_failed_reason}")
+                revert_parts.append(f"{base_failed_reason}")
             if base_failed_note:
-                revert_parts.append(f"Ghi chú: {base_failed_note}")
+                revert_parts.append(f"{base_failed_note}")
             revert_str = " | ".join(revert_parts)
             curr_note = update_payload.get("note") or ""
             if revert_str not in curr_note:
                 update_payload["note"] = f"{curr_note}\n[{revert_str}]".strip()
 
         if mapped_status in {"fixed", "returned"} and custom_tinh_trang:
-            ktv_text = f"Tình trạng KTV báo: {custom_tinh_trang}"
+            ktv_text = f"KTV báo: {custom_tinh_trang}"
             curr_note = update_payload.get("note") or (existing_ticket.get("note") or "").strip()
             if ktv_text not in curr_note:
                 update_payload["note"] = f"{curr_note} | {ktv_text}" if curr_note else ktv_text
@@ -1313,29 +1313,6 @@ def _map_installation_stage_status(stage_name: str, metatype: str = "", state: s
     if any(k in st for k in ["dang xu ly", "xu ly don", "dang lap", "trien khai"]):
         return "processing"
     return "pending"
-
-
-_VN_PHONE_STRICT_RE = re.compile(
-    r"(?<!\d)(?:\+?84|0)(?:3[2-9]|5[25689]|7[06-9]|8[1-9]|9[0-9]|2\d)(?:[\s\.\-]?\d){7,8}(?!\d)"
-)
-
-
-def _extract_strict_vn_phone(raw_text: str) -> str:
-    """Chỉ bắt SĐT Việt Nam hợp lệ (10 số di động hoặc 10-11 số bàn), tuyệt đối không dính mã HD."""
-    text = clean_base_value(raw_text)
-    if not text:
-        return ""
-    # Loại bỏ mã hóa đơn/chứng từ (HD038951, DH..., BG...) trước khi quét số
-    cleaned = re.sub(r"\b(?:HD|DH|BG|PX|PN)\s*[A-Z0-9]*\d+\b", " ", text, flags=re.IGNORECASE)
-    for m in _VN_PHONE_STRICT_RE.finditer(cleaned):
-        digits = re.sub(r"\D", "", m.group(0))
-        if digits.startswith("84") and len(digits) in (11, 12):
-            digits = "0" + digits[2:]
-        if digits.startswith("02") and len(digits) in (10, 11):
-            return digits
-        if len(digits) == 10 and digits.startswith("0"):
-            return digits
-    return ""
 
 
 MISSING_CUSTOMER_NAME = "Không lấy được tên KH"

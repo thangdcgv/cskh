@@ -335,6 +335,8 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
     width: 100%;
     height: 100%;
     object-fit: cover;
+    transform-origin: center center;
+    transition: transform 0.15s ease;
 }
 #fs-html5qr-fallback {
     width: 100%;
@@ -358,16 +360,16 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
     background: rgba(0, 0, 0, 0.65);
     color: #fff;
     font-weight: 600;
-    font-size: 0.95rem;
-    padding: 8px 18px;
+    font-size: 0.92rem;
+    padding: 7px 16px;
     border-radius: 8px;
-    margin-bottom: 18px;
+    margin-bottom: 14px;
     z-index: 2;
 }
 .fs-cutout-box {
-    width: 82%;
-    max-width: 360px;
-    height: 180px;
+    width: 84%;
+    max-width: 370px;
+    height: 165px;
     border: 2.5px solid #ffffff;
     border-radius: 14px;
     box-shadow: 0 0 0 4000px rgba(0, 0, 0, 0.62);
@@ -382,13 +384,38 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
     animation: fsLaser 1.8s infinite ease-in-out;
 }
 @keyframes fsLaser {
-    0% { top: 12%; }
-    50% { top: 88%; }
-    100% { top: 12%; }
+    0% { top: 14%; }
+    50% { top: 86%; }
+    100% { top: 14%; }
+}
+/* Thanh chọn mức Zoom (giải quyết mờ cận cảnh trên iPhone) */
+.fs-zoom-bar {
+    pointer-events: auto;
+    margin-top: 16px;
+    display: flex;
+    gap: 8px;
+    background: rgba(0, 0, 0, 0.58);
+    padding: 5px 8px;
+    border-radius: 999px;
+    z-index: 10;
+}
+.fs-zoom-btn {
+    border: none;
+    border-radius: 999px;
+    padding: 5px 13px;
+    font-size: 0.82rem;
+    font-weight: 700;
+    background: transparent;
+    color: #e2e8f0;
+    cursor: pointer;
+}
+.fs-zoom-btn.active {
+    background: #ffffff;
+    color: #0f172a;
 }
 .fs-cancel-btn {
     position: absolute;
-    bottom: calc(36px + env(safe-area-inset-bottom));
+    bottom: calc(32px + env(safe-area-inset-bottom));
     left: 50%;
     transform: translateX(-50%);
     background: var(--rose);
@@ -540,7 +567,6 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
         </div>
     </div>
 
-    <!-- Nửa trên: 2 ô nhập seri & model (Không dropdown, lưu 0ms) -->
     <div class="ws-form-zone">
         <div class="mx-auto" style="max-width: 560px;">
             <div class="bts-field-row">
@@ -572,7 +598,6 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
 
     <div class="split-handle"></div>
 
-    <!-- Nửa dưới: Bảng S. No. | seri | model -->
     <div class="ws-table-zone">
         <table class="bts-grid-table">
             <thead>
@@ -589,7 +614,6 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
         </table>
     </div>
 
-    <!-- 3 Nút tròn xanh dưới đáy -->
     <div class="ws-round-actions">
         <button type="button" class="ws-round-btn" onclick="clearFormInputs()" title="Xóa trắng ô nhập">
             <i class="fa-solid fa-pen"></i>
@@ -627,9 +651,15 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
         <div id="fs-html5qr-fallback" class="d-none"></div>
 
         <div class="fs-overlay-mask">
-            <div class="fs-hint-pill">Place barcode in the box</div>
+            <div class="fs-hint-pill" id="fs-hint-text">Place barcode in the box</div>
             <div class="fs-cutout-box" id="fs-target-box">
                 <div class="fs-laser"></div>
+            </div>
+            <!-- Nút chỉnh Zoom giúp iPhone đứng xa 25-30cm vẫn bắt nét cực rõ -->
+            <div class="fs-zoom-bar">
+                <button type="button" class="fs-zoom-btn" data-zoom="1" onclick="setScannerZoom(1)">1x</button>
+                <button type="button" class="fs-zoom-btn active" data-zoom="1.6" onclick="setScannerZoom(1.6)">1.6x</button>
+                <button type="button" class="fs-zoom-btn" data-zoom="2.2" onclick="setScannerZoom(2.2)">2.2x</button>
             </div>
         </div>
 
@@ -720,11 +750,14 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
     const IDB_NAME = 'bts_exported_files_db';
     const IDB_STORE = 'files';
 
+    const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
     let sheets = [];
     let activeSheetId = null;
     let editingRowIndex = null;
     let sortNewestFirst = false;
-    let cachedPrinters = []; // Danh mục máy in tải ngầm trong RAM
+    let cachedPrinters = [];
     let twoColumnLayout = true;
     let fileFilter = 'all';
     let storedFiles = [];
@@ -743,7 +776,31 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
     let html5QrFallback = null;
     let facingMode = 'environment';
     let torchEnabled = false;
+    let currentZoom = IS_IOS ? 1.6 : 1.0;
+    let wasmDetectorClass = null;
+    let roiCanvas = null;
+    let roiCtx = null;
     let srvSearchTimer = null;
+
+    // Nạp trước nhân C++ WASM BarcodeDetector cho iOS ngay khi mở trang
+    async function ensureBarcodeDetectorEngine() {
+        if ('BarcodeDetector' in window) {
+            return { DetectorClass: window.BarcodeDetector, isNative: true };
+        }
+        if (wasmDetectorClass) {
+            return { DetectorClass: wasmDetectorClass, isNative: false };
+        }
+        try {
+            const mod = await import('https://cdn.jsdelivr.net/npm/barcode-detector@3.1.2/dist/es/ponyfill.js');
+            if (mod && mod.BarcodeDetector) {
+                wasmDetectorClass = mod.BarcodeDetector;
+                return { DetectorClass: wasmDetectorClass, isNative: false };
+            }
+        } catch (e) {
+            console.warn('WASM BarcodeDetector load error:', e);
+        }
+        return null;
+    }
 
     // ==========================================
     // AUDIO BEEP
@@ -779,7 +836,7 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
     };
 
     // ==========================================
-    // TẢI NGẦM DANH MỤC MÁY IN 1 LẦN (KHÔNG CHẶN THAO TÁC NHẬP)
+    // TẢI NGẦM DANH MỤC MÁY IN 1 LẦN
     // ==========================================
     async function preloadPrintersInBackground() {
         try {
@@ -810,15 +867,12 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
         const key = String(modelText || '').trim().toUpperCase();
         if (!key || !cachedPrinters.length) return 0;
 
-        // 1. Khớp chính xác model_code (VD: 6830 -> 6830)
         const exact = cachedPrinters.find(p => String(p.model_code || '').toUpperCase() === key);
         if (exact) return exact.id;
 
-        // 2. Khớp hậu tố model_code (VD: 6830 -> iX6830, LBP6830)
         const suffix = cachedPrinters.find(p => String(p.model_code || '').toUpperCase().endsWith(key));
         if (suffix) return suffix.id;
 
-        // 3. Khớp chứa chuỗi con
         const partial = cachedPrinters.find(p =>
             String(p.model_code || '').toUpperCase().includes(key) ||
             `${p.brand_name || ''} ${p.model_code || ''}`.toUpperCase().includes(key)
@@ -887,6 +941,7 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
 
         renderSheetsGrid();
         preloadPrintersInBackground();
+        ensureBarcodeDetectorEngine(); // Tải ngầm WASM cho iOS ngay lúc mở trang
         storedFiles = await getFilesFromIDB();
         renderFilesList();
     });
@@ -1017,7 +1072,6 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
         document.getElementById('ws-sheet-subtitle').textContent = sh.name;
         document.getElementById('sheet-workspace').classList.add('open');
 
-        // Nếu phiếu đã có dòng trước đó, điền sẵn model của dòng gần nhất cho tiện
         const lastModel = (sh.items && sh.items.length > 0 && settings.keepLastModel)
             ? sh.items[sh.items.length - 1].model_display
             : '';
@@ -1047,7 +1101,6 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
         }
     };
 
-    // Lưu dòng xuống bảng ngay lập tức (0ms - không gọi API, không dropdown)
     window.saveCurrentRow = function(scanSourceOverride) {
         const sh = getActiveSheet();
         if (!sh) return;
@@ -1100,7 +1153,6 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
         saveSheets();
         renderWorkspaceTable();
 
-        // Xóa trắng ô seri để sẵn sàng quét lượt tiếp theo
         seriInput.value = '';
         delete seriInput.dataset.source;
         if (!settings.keepLastModel) {
@@ -1184,8 +1236,33 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
     };
 
     // ==========================================
-    // FULL-SCREEN SCANNER (2-FRAME CONSENSUS + CHỈ ĐỌC MÃ SERI 1D/QR)
+    // FULL-SCREEN SCANNER (NATIVE ML KIT + WASM C++ + ROI CROP + ZOOM CHO IPHONE)
     // ==========================================
+    window.setScannerZoom = async function(zoomVal) {
+        currentZoom = zoomVal;
+        document.querySelectorAll('.fs-zoom-btn').forEach(b => {
+            b.classList.toggle('active', parseFloat(b.dataset.zoom) === zoomVal);
+        });
+
+        const video = document.getElementById('fs-video');
+        let hardwareZoomed = false;
+
+        if (mediaStream) {
+            try {
+                const track = mediaStream.getVideoTracks()[0];
+                const caps = track.getCapabilities ? track.getCapabilities() : {};
+                if (caps.zoom) {
+                    const clamped = Math.min(Math.max(zoomVal, caps.zoom.min || 1), caps.zoom.max || zoomVal);
+                    await track.applyConstraints({ advanced: [{ zoom: clamped }] });
+                    hardwareZoomed = true;
+                }
+            } catch (e) {}
+        }
+
+        // Nếu Safari iOS không hỗ trợ hardware zoom qua constraints, phóng đại video & vùng cắt ROI
+        video.style.transform = hardwareZoomed ? 'scale(1)' : `scale(${zoomVal})`;
+    };
+
     window.openFullScreenScanner = async function() {
         const modal = document.getElementById('fullscreen-scanner');
         const video = document.getElementById('fs-video');
@@ -1194,7 +1271,9 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
         torchEnabled = false;
         document.getElementById('fs-torch-btn').style.color = '#fff';
 
-        if ('BarcodeDetector' in window) {
+        const engine = await ensureBarcodeDetectorEngine();
+
+        if (engine && engine.DetectorClass) {
             video.classList.remove('d-none');
             fallbackDiv.classList.add('d-none');
             try {
@@ -1210,45 +1289,49 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
                 video.srcObject = mediaStream;
                 await video.play();
 
+                // Áp dụng mức zoom mặc định (1.6x trên iOS để đứng xa 25-30cm vẫn rõ nét)
+                await setScannerZoom(currentZoom);
+
                 if (settings.torchDefault) {
                     setTimeout(() => applyTorch(true), 300);
                 }
 
-                // Loại bỏ ean_13/upc_a để tránh quét nhầm mã vạch sản phẩm cạnh tem seri
-                const detector = new window.BarcodeDetector({
+                const detector = new engine.DetectorClass({
                     formats: ['code_128', 'code_39', 'code_93', 'qr_code', 'data_matrix']
                 });
                 scanLoopActive = true;
-                runNativeDetectLoop(video, detector);
+                runSmartDetectLoop(video, detector, engine.isNative);
                 return;
             } catch (err) {
-                console.warn('BarcodeDetector fallback:', err);
+                console.warn('Camera stream fallback:', err);
             }
         }
 
-        // Fallback html5-qrcode (cũng yêu cầu khớp 2 lần liên tiếp)
+        // Dự phòng cuối cùng nếu mất mạng không tải được WASM
         video.classList.add('d-none');
         fallbackDiv.classList.remove('d-none');
-        html5QrFallback = new Html5Qrcode('fs-html5qr-fallback');
+        html5QrFallback = new Html5Qrcode('fs-html5qr-fallback', {
+            formatsToSupport: [
+                Html5QrcodeSupportedFormats.CODE_128,
+                Html5QrcodeSupportedFormats.CODE_39,
+                Html5QrcodeSupportedFormats.CODE_93,
+                Html5QrcodeSupportedFormats.QR_CODE
+            ],
+            verbose: false
+        });
         let lastCandidate = '';
         let hitCount = 0;
 
         try {
             await html5QrFallback.start(
                 { facingMode },
-                { fps: 12, qrbox: { width: 280, height: 140 } },
+                { fps: 14, qrbox: { width: 280, height: 130 }, disableFlip: true },
                 (decodedText) => {
                     const val = String(decodedText || '').trim().toUpperCase();
                     if (!val) return;
-                    if (val === lastCandidate) {
-                        hitCount++;
-                    } else {
-                        lastCandidate = val;
-                        hitCount = 1;
-                    }
-                    if (hitCount >= 2) {
-                        onSingleBarcodeCaptured(val);
-                    }
+                    if (val === lastCandidate) hitCount++;
+                    else { lastCandidate = val; hitCount = 1; }
+                    if (hitCount >= 2) onSingleBarcodeCaptured(val);
                 }
             );
         } catch (err) {
@@ -1257,23 +1340,47 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
         }
     };
 
-    async function runNativeDetectLoop(video, detector) {
+    async function runSmartDetectLoop(video, detector, isNative) {
         let lastCandidate = '';
         let hitCount = 0;
 
+        if (!roiCanvas) {
+            roiCanvas = document.createElement('canvas');
+            roiCtx = roiCanvas.getContext('2d', { willReadFrequently: true });
+        }
+
         while (scanLoopActive && mediaStream) {
-            if (video.readyState >= 2) {
+            if (video.readyState >= 2 && video.videoWidth > 0) {
                 try {
-                    const barcodes = await detector.detect(video);
+                    const vw = video.videoWidth;
+                    const vh = video.videoHeight;
+
+                    // Trên iOS (WASM): cắt riêng dải khung trắng ở giữa (68% rộng x 28% cao) để tăng tốc 5 lần
+                    let sourceTarget = video;
+                    if (!isNative) {
+                        const cropW = Math.floor(vw * 0.68);
+                        const cropH = Math.floor(vh * 0.28);
+                        const cropX = Math.floor((vw - cropW) / 2);
+                        const cropY = Math.floor((vh - cropH) / 2);
+
+                        roiCanvas.width = Math.min(cropW, 960);
+                        roiCanvas.height = Math.round(roiCanvas.width * (cropH / cropW));
+                        roiCtx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, roiCanvas.width, roiCanvas.height);
+                        sourceTarget = roiCanvas;
+                    }
+
+                    const barcodes = await detector.detect(sourceTarget);
                     if (barcodes && barcodes.length > 0) {
-                        const vw = video.videoWidth || 1;
-                        const vh = video.videoHeight || 1;
-                        const valid = barcodes.find(b => {
-                            if (!b.boundingBox) return true;
-                            const cx = (b.boundingBox.x + b.boundingBox.width / 2) / vw;
-                            const cy = (b.boundingBox.y + b.boundingBox.height / 2) / vh;
-                            return cx >= 0.12 && cx <= 0.88 && cy >= 0.25 && cy <= 0.75;
-                        });
+                        let valid = barcodes[0];
+                        if (isNative) {
+                            valid = barcodes.find(b => {
+                                if (!b.boundingBox) return true;
+                                const cx = (b.boundingBox.x + b.boundingBox.width / 2) / vw;
+                                const cy = (b.boundingBox.y + b.boundingBox.height / 2) / vh;
+                                return cx >= 0.12 && cx <= 0.88 && cy >= 0.28 && cy <= 0.72;
+                            });
+                        }
+
                         if (valid && valid.rawValue) {
                             const val = String(valid.rawValue).trim().toUpperCase();
                             if (val === lastCandidate) {
@@ -1282,7 +1389,6 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
                                 lastCandidate = val;
                                 hitCount = 1;
                             }
-                            // Khớp 2 khung hình liên tiếp mới chốt -> chống mờ nét, sai ký tự
                             if (hitCount >= 2) {
                                 onSingleBarcodeCaptured(val);
                                 return;
@@ -1293,7 +1399,7 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
                     }
                 } catch (e) {}
             }
-            await new Promise(r => setTimeout(r, 130));
+            await new Promise(r => setTimeout(r, isNative ? 110 : 80));
         }
     }
 
@@ -1353,7 +1459,7 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
     };
 
     // ==========================================
-    // ĐỒNG BỘ LÊN SUPABASE (/api/inventory/scan-serial/batch)
+    // ĐỒNG BỘ LÊN SUPABASE
     // ==========================================
     window.syncCurrentSheet = async function() {
         const sh = getActiveSheet();
@@ -1361,7 +1467,6 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
         const pending = sh.items.filter(i => i.status !== 'saved');
         if (pending.length === 0) return showToast('Tất cả dòng đã đồng bộ lên DB!', 'info');
 
-        // Đối chiếu lại lần cuối với danh mục máy in mới nhất
         await preloadPrintersInBackground();
         pending.forEach(item => {
             if (!item.printer_id) {

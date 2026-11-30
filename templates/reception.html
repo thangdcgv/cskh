@@ -2239,15 +2239,23 @@ function ReceptionApp() {
                         )}
 
                         <div className="mt-2 text-[11px] bg-black/20 p-2 rounded border border-slate-700/50 space-y-1">
-                          <div><span className="text-gray-400">Lỗi KH báo: </span><span className="text-amber-100 font-medium">{r.note || 'Không có'}</span></div>
-                          {r.received_note && <div><span className="text-gray-400">Nhận máy: </span><span className="text-slate-300">{r.received_note}</span></div>}
-                          {r.address && (
-                            <div>
-                              <span className="text-gray-400">{process === 'delivery' ? 'Chành xe / ĐC: ' : 'Thông tin: '}</span>
-                              <span className="text-sky-300">{r.address}</span>
-                            </div>
-                          )}
-                        </div>
+						  <div>
+						    <span className="text-gray-400">Lỗi KH báo: </span>
+						    <span className="text-amber-100 font-medium">{r.note || ''}</span>
+						  </div>
+						  {r.received_note && (
+						    <div>
+						      <span className="text-gray-400">Nhận máy: </span>
+						      <span className="text-slate-300">{r.received_note}</span>
+						    </div>
+						  )}
+						  {r.address && (
+						    <div>
+						      <span className="text-gray-400">{process === 'delivery' ? 'Chành xe / ĐC: ' : 'Thông tin: '}</span>
+						      <span className="text-sky-300">{r.address}</span>
+						    </div>
+						  )}
+						</div>
 
                         {/* THANH HÀNH ĐỘNG: SỬA + SMS CHỐNG GỬI TRÙNG + CHIA SẺ LINK */}
                         <div className="mt-3 flex gap-1.5 pt-3 border-t border-slate-700/50">

@@ -1,0 +1,595 @@
+import logging
+import re
+from typing import Optional, Dict, Any, List
+import uuid
+
+from fastapi import APIRouter, Request, Query, HTTPException, Depends, status, Path as FastAPIPath
+from fastapi.responses import HTMLResponse, RedirectResponse
+from pydantic import BaseModel, Field, HttpUrl, field_validator
+
+from database import supabase, supabase_admin
+from templates_config import templates
+from routers.auth import get_current_user, get_current_user_or_redirect
+from routers.permissions import can_access
+
+
+# ==========================================
+# CẤU HÌNH LOGGING & HẰNG SỐ
+# ==========================================
+logger = logging.getLogger("uvicorn.error")
+
+DEFAULT_PAGE_SIZE = 20
+MAX_PAGE_SIZE = 100
+MAX_SERIAL_LENGTH = 100
+MIN_SERIAL_LENGTH = 1
+MAX_BATCH_CODE_LENGTH = 50
+MAX_SCAN_SOURCE_LENGTH = 30
+MAX_CREATED_BY_NAME_LENGTH = 150
+
+SERIAL_ALLOWED_PATTERN = re.compile(r"^[A-Za-z0-9\-\_\.\/\+\#\:\s]+$")
+VALID_STATUSES = ("pending", "verified", "rejected", "completed")
+VALID_SCAN_SOURCES = ("scanner", "camera", "manual", "import")
+
+router = APIRouter(prefix="/inventory", tags=["Quản Lý Kho & Seri Máy In"])
+api_router = APIRouter(prefix="/api/inventory", tags=["API Kiểm Kê Seri Máy In"])
+
+
+# ==========================================
+# HÀM CHUẨN HÓA & TRÍCH XUẤT USER
+# ==========================================
+def normalize_serial_value(v: str) -> str:
+    normalized = " ".join(v.strip().split()).upper()
+    if not normalized:
+        raise ValueError("Số seri không được để trống")
+    if len(normalized) > MAX_SERIAL_LENGTH:
+        raise ValueError(f"Số seri tối đa {MAX_SERIAL_LENGTH} ký tự")
+    if not SERIAL_ALLOWED_PATTERN.match(normalized):
+        raise ValueError("Số seri chứa ký tự không hợp lệ")
+    return normalized
+
+
+def normalize_batch_code(v: Optional[str]) -> Optional[str]:
+    if not v:
+        return None
+    cleaned = " ".join(v.strip().split())
+    return cleaned[:MAX_BATCH_CODE_LENGTH] if cleaned else None
+
+
+def normalize_scan_source(v: Optional[str]) -> str:
+    if not v:
+        return "scanner"
+    cleaned = v.strip().lower()[:MAX_SCAN_SOURCE_LENGTH]
+    return cleaned if cleaned in VALID_SCAN_SOURCES else "scanner"
+
+
+def validate_uuid(val: Any) -> bool:
+    if not val:
+        return False
+    try:
+        uuid.UUID(str(val))
+        return True
+    except ValueError:
+        return False
+
+
+def extract_user_id(current_user: Any) -> Optional[str]:
+    uid = current_user.get("id") if isinstance(current_user, dict) else getattr(current_user, "id", None)
+    if uid and validate_uuid(uid):
+        return str(uid)
+    return None
+
+
+def extract_user_name(current_user: Any) -> Optional[str]:
+    fields = ("full_name", "ho_ten", "name", "username", "email")
+    for key in fields:
+        val = current_user.get(key) if isinstance(current_user, dict) else getattr(current_user, key, None)
+        if val and str(val).strip():
+            return str(val).strip()[:MAX_CREATED_BY_NAME_LENGTH]
+    return None
+
+
+def is_admin_user(current_user: Any) -> bool:
+    if isinstance(current_user, dict):
+        role = current_user.get("role", "") or current_user.get("user_role", "")
+        is_admin_flag = current_user.get("is_admin", False)
+    else:
+        role = getattr(current_user, "role", "") or getattr(current_user, "user_role", "")
+        is_admin_flag = getattr(current_user, "is_admin", False)
+    return bool(is_admin_flag) or str(role).lower() in (
+        "admin", "administrator", "manager", "quanly", "super admin", "system admin"
+    )
+
+
+# ==========================================
+# PYDANTIC SCHEMAS (KHỚP SCHEMA DB)
+# ==========================================
+class SerialScanRequest(BaseModel):
+    serial_number: str = Field(..., min_length=MIN_SERIAL_LENGTH, max_length=MAX_SERIAL_LENGTH)
+    printer_id: int = Field(..., gt=0)
+    image_url: Optional[HttpUrl] = None
+    batch_code: Optional[str] = Field(None, max_length=MAX_BATCH_CODE_LENGTH)
+    note: Optional[str] = Field(None, max_length=1000)
+    scan_source: Optional[str] = Field("scanner", max_length=MAX_SCAN_SOURCE_LENGTH)
+
+    @field_validator("serial_number")
+    @classmethod
+    def validate_serial(cls, v: str) -> str:
+        return normalize_serial_value(v)
+
+    @field_validator("batch_code")
+    @classmethod
+    def validate_batch(cls, v: Optional[str]) -> Optional[str]:
+        return normalize_batch_code(v)
+
+    @field_validator("scan_source")
+    @classmethod
+    def validate_source(cls, v: Optional[str]) -> str:
+        return normalize_scan_source(v)
+
+
+class BatchSerialItem(BaseModel):
+    serial_number: str = Field(..., min_length=MIN_SERIAL_LENGTH, max_length=MAX_SERIAL_LENGTH)
+    printer_id: int = Field(..., gt=0)
+    image_url: Optional[HttpUrl] = None
+    note: Optional[str] = Field(None, max_length=1000)
+    scan_source: Optional[str] = Field("scanner", max_length=MAX_SCAN_SOURCE_LENGTH)
+
+    @field_validator("serial_number")
+    @classmethod
+    def validate_item_serial(cls, v: str) -> str:
+        return normalize_serial_value(v)
+
+    @field_validator("scan_source")
+    @classmethod
+    def validate_item_source(cls, v: Optional[str]) -> str:
+        return normalize_scan_source(v)
+
+
+class BatchSerialScanRequest(BaseModel):
+    batch_code: Optional[str] = Field(None, max_length=MAX_BATCH_CODE_LENGTH)
+    items: List[BatchSerialItem] = Field(..., min_length=1, max_length=1000)
+
+    @field_validator("batch_code")
+    @classmethod
+    def validate_batch(cls, v: Optional[str]) -> Optional[str]:
+        return normalize_batch_code(v)
+
+
+class StatusUpdateRequest(BaseModel):
+    status: str
+    note: Optional[str] = Field(None, max_length=1000)
+
+    @field_validator("status")
+    @classmethod
+    def validate_status(cls, v: str) -> str:
+        normalized = v.strip().lower()
+        if normalized not in VALID_STATUSES:
+            raise ValueError(f"Trạng thái không hợp lệ. Cho phép: {', '.join(VALID_STATUSES)}")
+        return normalized
+
+
+class BatchStatusRequest(BaseModel):
+    ids: List[str] = Field(..., min_length=1, max_length=5000)
+    status: str
+    note: Optional[str] = Field(None, max_length=1000)
+
+    @field_validator("status")
+    @classmethod
+    def validate_batch_status(cls, v: str) -> str:
+        normalized = v.strip().lower()
+        if normalized not in ("verified", "rejected", "pending", "completed"):
+            raise ValueError("Trạng thái batch không hợp lệ.")
+        return normalized
+
+
+class BatchDeleteRequest(BaseModel):
+    ids: List[str] = Field(..., min_length=1, max_length=5000)
+
+
+# ==========================================
+# 1. HTML ROUTERS
+# ==========================================
+# 1. Trang giao diện quét nhập hàng
+@router.get("/scan", response_class=HTMLResponse)
+async def get_scan_page(request: Request, user: dict = Depends(get_current_user_or_redirect)):
+    if not await asyncio.to_thread(can_access, "inventory_scan", user):
+        return HTMLResponse(
+            "⛔ Bạn không có quyền truy cập chức năng Nhập hàng!",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+    can_review = await asyncio.to_thread(can_access, "inventory_review", user)
+    return templates.TemplateResponse(
+        request=request,
+        name="scan_inventory.html",
+        context={
+            "current_user": user,
+            "user": user,
+            "is_admin": bool(can_review),
+            "page_title": "Barcode To Sheet · Nhập Hàng",
+        },
+    )
+
+
+@router.get("/admin/review", response_class=HTMLResponse)
+def get_admin_review_page(request: Request, current_user: dict = Depends(get_current_user_or_redirect)):
+    if not is_admin_user(current_user):
+        return RedirectResponse(url="/", status_code=303)
+    return templates.TemplateResponse(
+        request=request,
+        name="admin/admin_inventory_review.html",
+        context={"current_user": current_user}
+    )
+
+
+# ==========================================
+# 2. API ROUTERS
+# ==========================================
+@api_router.get("/printers", status_code=status.HTTP_200_OK)
+def get_printer_list(
+    q: Optional[str] = Query(None, max_length=100),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    current_user: dict = Depends(get_current_user)
+):
+    try:
+        query = supabase.table("list_printer").select("id, brand_name, model_code", count="exact")
+        if q and q.strip():
+            escaped = q.strip().replace("%", "\\%").replace("_", "\\_")
+            query = query.or_(f"brand_name.ilike.%{escaped}%,model_code.ilike.%{escaped}%")
+
+        offset = (page - 1) * page_size
+        response = query.order("brand_name").order("model_code").range(offset, offset + page_size - 1).execute()
+        total = response.count if response.count is not None else len(response.data or [])
+
+        return {
+            "status": "success",
+            "data": response.data or [],
+            "pagination": {
+                "page": page,
+                "page_size": page_size,
+                "total": total,
+                "total_pages": (total + page_size - 1) // page_size if page_size else 1
+            }
+        }
+    except Exception as e:
+        logger.exception("Lỗi khi tải danh sách máy in: %s", str(e))
+        raise HTTPException(status_code=500, detail="Lỗi hệ thống khi tải danh sách máy in.")
+
+
+@api_router.post("/scan-serial", status_code=status.HTTP_201_CREATED)
+def create_serial_record(payload: SerialScanRequest, current_user: dict = Depends(get_current_user)):
+    user_id = extract_user_id(current_user)
+    user_name = extract_user_name(current_user)
+    serial = payload.serial_number
+
+    try:
+        existing = supabase_admin.table("inventory_serials").select("id").eq("serial_number", serial).limit(1).execute()
+        if existing.data:
+            raise HTTPException(status_code=409, detail=f"Mã Seri '{serial}' đã tồn tại trong hệ thống!")
+
+        printer = supabase.table("list_printer").select("id, brand_name, model_code").eq("id", payload.printer_id).limit(1).execute()
+        if not printer.data:
+            raise HTTPException(status_code=400, detail="Model máy in không tồn tại!")
+
+        data_to_insert: Dict[str, Any] = {
+            "serial_number": serial,
+            "printer_id": payload.printer_id,
+            "image_url": str(payload.image_url) if payload.image_url else None,
+            "created_by": user_id,
+            "created_by_name": user_name,
+            "status": "pending",
+            "batch_code": payload.batch_code,
+            "note": payload.note.strip() if (payload.note and payload.note.strip()) else None,
+            "scan_source": payload.scan_source
+        }
+
+        response = supabase_admin.table("inventory_serials").insert(data_to_insert).execute()
+        if not response.data:
+            raise HTTPException(status_code=400, detail="Không thể lưu dữ liệu.")
+
+        return {
+            "status": "success",
+            "message": f"Đã lưu thành công Seri: {serial}",
+            "data": response.data[0],
+            "printer_info": printer.data[0]
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        error_msg = str(e)
+        if "duplicate key" in error_msg or "23505" in error_msg:
+            raise HTTPException(status_code=409, detail=f"Mã Seri '{serial}' đã tồn tại trong hệ thống!")
+        logger.exception("Lỗi lưu serial đơn lẻ: %s", error_msg)
+        raise HTTPException(status_code=500, detail="Lỗi hệ thống khi lưu dữ liệu.")
+
+
+@api_router.post("/scan-serial/batch", status_code=status.HTTP_200_OK)
+def create_serial_records_batch(payload: BatchSerialScanRequest, current_user: dict = Depends(get_current_user)):
+    """Đồng bộ hàng loạt 1 phiếu (batch_code) lên public.inventory_serials."""
+    user_id = extract_user_id(current_user)
+    user_name = extract_user_name(current_user)
+
+    unique_items: Dict[str, BatchSerialItem] = {}
+    duplicate_in_payload: List[str] = []
+    for item in payload.items:
+        if item.serial_number in unique_items:
+            duplicate_in_payload.append(item.serial_number)
+        else:
+            unique_items[item.serial_number] = item
+
+    serials = list(unique_items.keys())
+    printer_ids = list({item.printer_id for item in unique_items.values()})
+
+    try:
+        printers_res = supabase.table("list_printer").select("id").in_("id", printer_ids).execute()
+        valid_printer_ids = {row["id"] for row in (printers_res.data or [])}
+
+        existing_res = supabase_admin.table("inventory_serials").select("serial_number").in_("serial_number", serials).execute()
+        existing_serials = {row["serial_number"] for row in (existing_res.data or [])}
+
+        rows_to_insert: List[Dict[str, Any]] = []
+        results: List[Dict[str, Any]] = []
+
+        for dup in duplicate_in_payload:
+            results.append({"serial_number": dup, "status": "duplicate", "reason": "Trùng lặp trong phiếu"})
+
+        for serial, item in unique_items.items():
+            if serial in existing_serials:
+                results.append({"serial_number": serial, "status": "duplicate", "reason": "Đã tồn tại trên hệ thống"})
+                continue
+            if item.printer_id not in valid_printer_ids:
+                results.append({"serial_number": serial, "status": "error", "reason": f"Model ID #{item.printer_id} không hợp lệ"})
+                continue
+
+            rows_to_insert.append({
+                "serial_number": serial,
+                "printer_id": item.printer_id,
+                "image_url": str(item.image_url) if item.image_url else None,
+                "created_by": user_id,
+                "created_by_name": user_name,
+                "status": "pending",
+                "batch_code": payload.batch_code,
+                "note": item.note.strip() if (item.note and item.note.strip()) else None,
+                "scan_source": item.scan_source
+            })
+
+        saved_map: Dict[str, Any] = {}
+        if rows_to_insert:
+            insert_res = supabase_admin.table("inventory_serials").insert(rows_to_insert).execute()
+            for r in (insert_res.data or []):
+                saved_map[r["serial_number"]] = r.get("id")
+
+        for row in rows_to_insert:
+            sn = row["serial_number"]
+            if sn in saved_map:
+                results.append({"serial_number": sn, "status": "saved", "id": saved_map[sn]})
+            else:
+                results.append({"serial_number": sn, "status": "error", "reason": "Không thể ghi vào DB"})
+
+        saved_count = sum(1 for r in results if r["status"] == "saved")
+        dup_count = sum(1 for r in results if r["status"] == "duplicate")
+        err_count = sum(1 for r in results if r["status"] == "error")
+
+        return {
+            "status": "success",
+            "batch_code": payload.batch_code,
+            "summary": {
+                "total": len(payload.items),
+                "saved": saved_count,
+                "duplicate": dup_count,
+                "error": err_count
+            },
+            "results": results
+        }
+    except Exception as e:
+        logger.exception("Lỗi đồng bộ batch serial: %s", str(e))
+        raise HTTPException(status_code=500, detail="Lỗi hệ thống khi đồng bộ phiếu quét.")
+
+
+@api_router.get("/history", status_code=status.HTTP_200_OK)
+def get_scan_history(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    status_filter: Optional[str] = Query(None),
+    serial_search: Optional[str] = Query(None, max_length=100),
+    batch_code: Optional[str] = Query(None, max_length=MAX_BATCH_CODE_LENGTH),
+    current_user: dict = Depends(get_current_user)
+):
+    user_id = extract_user_id(current_user)
+    admin_mode = is_admin_user(current_user)
+
+    if not admin_mode and not user_id:
+        raise HTTPException(status_code=401, detail="Không xác định được người dùng.")
+
+    try:
+        query = supabase_admin.table("inventory_serials").select(
+            "id, serial_number, printer_id, image_url, status, batch_code, "
+            "created_by, created_by_name, note, scan_source, created_at, updated_at, "
+            "list_printer(brand_name, model_code)",
+            count="exact"
+        )
+        if not admin_mode:
+            query = query.eq("created_by", user_id)
+
+        if status_filter:
+            status_clean = status_filter.strip().lower()
+            if status_clean in VALID_STATUSES:
+                query = query.eq("status", status_clean)
+
+        if batch_code and batch_code.strip():
+            escaped_batch = batch_code.strip().replace("%", "\\%").replace("_", "\\_")
+            query = query.ilike("batch_code", f"%{escaped_batch}%")
+
+        if serial_search and serial_search.strip():
+            escaped = serial_search.strip().replace("%", "\\%").replace("_", "\\_")
+            query = query.ilike("serial_number", f"%{escaped}%")
+
+        offset = (page - 1) * page_size
+        response = query.order("created_at", desc=True).range(offset, offset + page_size - 1).execute()
+        total = response.count if response.count is not None else len(response.data or [])
+
+        return {
+            "status": "success",
+            "data": response.data or [],
+            "is_admin": admin_mode,
+            "pagination": {
+                "page": page,
+                "page_size": page_size,
+                "total": total,
+                "total_pages": (total + page_size - 1) // page_size if page_size else 1
+            }
+        }
+    except Exception:
+        logger.exception("Lỗi tải lịch sử kiểm kê")
+        raise HTTPException(status_code=500, detail="Lỗi hệ thống khi lấy lịch sử.")
+
+
+@api_router.get("/records/{record_id}", status_code=status.HTTP_200_OK)
+def get_serial_record_detail(record_id: str = FastAPIPath(...), current_user: dict = Depends(get_current_user)):
+    if not validate_uuid(record_id):
+        raise HTTPException(status_code=400, detail="ID bản ghi không hợp lệ (Phải là UUID).")
+
+    user_id = extract_user_id(current_user)
+    try:
+        response = supabase_admin.table("inventory_serials").select(
+            "id, serial_number, printer_id, image_url, status, batch_code, "
+            "created_by, created_by_name, note, scan_source, created_at, updated_at, "
+            "list_printer(brand_name, model_code)"
+        ).eq("id", record_id).limit(1).execute()
+
+        if not response.data:
+            raise HTTPException(status_code=404, detail=f"Không tìm thấy bản ghi ID {record_id}.")
+
+        record = response.data[0]
+        if not is_admin_user(current_user) and record.get("created_by") != user_id:
+            raise HTTPException(status_code=403, detail="Bạn không có quyền xem bản ghi này.")
+
+        return {"status": "success", "data": record}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=500, detail="Lỗi hệ thống.")
+
+
+@api_router.patch("/records/{record_id}/status", status_code=status.HTTP_200_OK)
+def update_record_status(record_id: str, payload: StatusUpdateRequest, current_user: dict = Depends(get_current_user)):
+    if not is_admin_user(current_user):
+        raise HTTPException(status_code=403, detail="Yêu cầu quyền quản trị.")
+    if not validate_uuid(record_id):
+        raise HTTPException(status_code=400, detail="ID bản ghi không hợp lệ.")
+
+    try:
+        exist = supabase_admin.table("inventory_serials").select("id").eq("id", record_id).limit(1).execute()
+        if not exist.data:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bản ghi.")
+
+        update_data: Dict[str, Any] = {"status": payload.status}
+        if payload.note is not None:
+            update_data["note"] = payload.note.strip() or None
+
+        response = supabase_admin.table("inventory_serials").update(update_data).eq("id", record_id).execute()
+        return {"status": "success", "message": "Đã cập nhật trạng thái", "data": response.data[0] if response.data else None}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=500, detail="Lỗi hệ thống.")
+
+
+@api_router.delete("/records/{record_id}", status_code=status.HTTP_200_OK)
+def delete_record(record_id: str, current_user: dict = Depends(get_current_user)):
+    if not is_admin_user(current_user):
+        raise HTTPException(status_code=403, detail="Yêu cầu quyền quản trị.")
+    if not validate_uuid(record_id):
+        raise HTTPException(status_code=400, detail="ID bản ghi không hợp lệ.")
+
+    try:
+        exist = supabase_admin.table("inventory_serials").select("serial_number").eq("id", record_id).limit(1).execute()
+        if not exist.data:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bản ghi.")
+
+        supabase_admin.table("inventory_serials").delete().eq("id", record_id).execute()
+        return {"status": "success", "message": f"Đã xóa Seri: {exist.data[0].get('serial_number')}"}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=500, detail="Lỗi hệ thống khi xóa.")
+
+
+@api_router.get("/stats", status_code=status.HTTP_200_OK)
+def get_inventory_stats(current_user: dict = Depends(get_current_user)):
+    user_id = extract_user_id(current_user)
+    admin_mode = is_admin_user(current_user)
+
+    try:
+        query = supabase_admin.table("inventory_serials").select("id, status", count="exact")
+        if not admin_mode and user_id:
+            query = query.eq("created_by", user_id)
+
+        response = query.execute()
+        total = response.count if response.count is not None else len(response.data or [])
+
+        counts: Dict[str, int] = {s: 0 for s in VALID_STATUSES}
+        for row in (response.data or []):
+            st = (row.get("status") or "pending").lower()
+            if st in counts:
+                counts[st] += 1
+
+        return {"status": "success", "data": {"total": total, "by_status": counts, "is_admin": admin_mode}}
+    except Exception:
+        raise HTTPException(status_code=500, detail="Lỗi hệ thống khi lấy thống kê.")
+
+
+@api_router.patch("/records/batch-status", status_code=status.HTTP_200_OK)
+def batch_update_status(payload: BatchStatusRequest, current_user: dict = Depends(get_current_user)):
+    if not is_admin_user(current_user):
+        raise HTTPException(status_code=403, detail="Yêu cầu quyền quản trị.")
+
+    invalid_ids = [uid for uid in payload.ids if not validate_uuid(uid)]
+    if invalid_ids:
+        raise HTTPException(status_code=400, detail=f"Có {len(invalid_ids)} ID không hợp lệ (không phải UUID).")
+
+    try:
+        update_data: Dict[str, Any] = {"status": payload.status}
+        if payload.note is not None:
+            update_data["note"] = payload.note.strip() or None
+
+        response = supabase_admin.table("inventory_serials").update(update_data).in_("id", payload.ids).execute()
+        updated_count = len(response.data or [])
+        return {
+            "status": "success",
+            "message": f"Đã cập nhật {updated_count}/{len(payload.ids)} bản ghi",
+            "updated": updated_count,
+            "requested": len(payload.ids)
+        }
+    except Exception as e:
+        logger.exception("Lỗi batch update status: %s", str(e))
+        raise HTTPException(status_code=500, detail="Lỗi hệ thống khi cập nhật hàng loạt.")
+
+
+@api_router.post("/records/batch-delete", status_code=status.HTTP_200_OK)
+def batch_delete_records(payload: BatchDeleteRequest, current_user: dict = Depends(get_current_user)):
+    if not is_admin_user(current_user):
+        raise HTTPException(status_code=403, detail="Yêu cầu quyền quản trị.")
+
+    invalid_ids = [uid for uid in payload.ids if not validate_uuid(uid)]
+    if invalid_ids:
+        raise HTTPException(status_code=400, detail=f"Có {len(invalid_ids)} ID không hợp lệ.")
+
+    try:
+        existing = supabase_admin.table("inventory_serials").select("id, serial_number").in_("id", payload.ids).execute()
+        existing_ids = [r["id"] for r in (existing.data or [])]
+        missing = len(payload.ids) - len(existing_ids)
+
+        if existing_ids:
+            supabase_admin.table("inventory_serials").delete().in_("id", existing_ids).execute()
+
+        return {
+            "status": "success",
+            "message": f"Đã xóa {len(existing_ids)} bản ghi" + (f", {missing} ID không tồn tại" if missing else ""),
+            "deleted": len(existing_ids),
+            "requested": len(payload.ids),
+            "missing": missing
+        }
+    except Exception as e:
+        logger.exception("Lỗi batch delete: %s", str(e))
+        raise HTTPException(status_code=500, detail="Lỗi hệ thống khi xóa hàng loạt.")

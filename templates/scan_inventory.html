@@ -1,0 +1,1586 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>{{ page_title|default("Barcode To Sheet · Kho Máy In") }}</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@600;700&display=swap" rel="stylesheet">
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+
+<script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+<style>
+:root {
+    --bts-green: #388e3c;
+    --bts-green-dark: #2e7d32;
+    --bts-green-soft: #e8f5e9;
+    --bg-body: #f5f6f8;
+    --text-main: #1e293b;
+    --rose: #e53935;
+}
+
+* { -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
+
+body {
+    background-color: var(--bg-body);
+    color: var(--text-main);
+    font-family: 'Inter', -apple-system, sans-serif;
+    margin: 0;
+    padding-bottom: calc(84px + env(safe-area-inset-bottom));
+    font-size: 15px;
+    user-select: none;
+}
+
+/* ============ HEADER ============ */
+.bts-header {
+    background-color: var(--bts-green);
+    color: #fff;
+    position: sticky;
+    top: 0;
+    z-index: 1000;
+    padding-top: env(safe-area-inset-top);
+    box-shadow: 0 2px 6px rgba(0,0,0,0.16);
+}
+.bts-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px;
+    gap: 8px;
+}
+.bts-icon-btn {
+    width: 38px; height: 38px;
+    border-radius: 50%;
+    border: none;
+    background: transparent;
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.1rem;
+    cursor: pointer;
+    text-decoration: none;
+}
+.bts-icon-btn:active { background: rgba(255,255,255,0.18); }
+
+.bts-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    padding: 0 12px 10px;
+}
+.bts-tab {
+    border: none;
+    border-radius: 8px;
+    padding: 8px;
+    font-weight: 600;
+    font-size: 0.85rem;
+    background: rgba(255,255,255,0.14);
+    color: rgba(255,255,255,0.92);
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    cursor: pointer;
+}
+.bts-tab.active {
+    background: #fff;
+    color: var(--bts-green-dark);
+}
+
+/* ============ DANH SÁCH SHEETS ============ */
+.sheets-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+}
+.sheets-grid.single-col { grid-template-columns: 1fr; }
+.sheet-card {
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 14px;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.05);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 132px;
+}
+.sheet-card-title {
+    font-weight: 700;
+    font-size: 1.05rem;
+    color: var(--bts-green-dark);
+    margin: 0;
+    cursor: pointer;
+    word-break: break-word;
+}
+.sheet-mini-btn {
+    width: 34px; height: 34px;
+    border-radius: 8px;
+    border: none;
+    background: var(--bts-green-soft);
+    color: var(--bts-green-dark);
+    display: inline-flex; align-items: center; justify-content: center;
+}
+.bts-fab {
+    position: fixed;
+    bottom: calc(22px + env(safe-area-inset-bottom));
+    right: 20px;
+    width: 58px; height: 58px;
+    border-radius: 50%;
+    background: var(--bts-green);
+    color: #fff;
+    border: none;
+    font-size: 1.5rem;
+    box-shadow: 0 6px 16px rgba(56, 142, 60, 0.4);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 950;
+}
+body.left-hand-mode .bts-fab { right: auto; left: 20px; }
+
+/* ============ WORKSPACE: ENTER DATA TO SHEET ============ */
+#sheet-workspace {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: #fff;
+    z-index: 1100;
+    flex-direction: column;
+}
+#sheet-workspace.open { display: flex; }
+
+.ws-header {
+    background: var(--bts-green);
+    color: #fff;
+    padding: calc(10px + env(safe-area-inset-top)) 12px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+}
+.ws-form-zone {
+    background: #fafafa;
+    padding: 14px 16px 10px;
+    border-bottom: 1px solid #e2e8f0;
+    flex-shrink: 0;
+}
+.bts-field-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+.bts-field-label {
+    width: 58px;
+    text-align: right;
+    font-weight: 700;
+    font-size: 0.96rem;
+    color: #263238;
+    flex-shrink: 0;
+}
+.bts-input-wrap {
+    position: relative;
+    flex-grow: 1;
+}
+.bts-input {
+    width: 100%;
+    height: 46px;
+    padding: 0 42px 0 14px;
+    border: 1.5px solid #b0bec5;
+    border-radius: 8px;
+    background: #fff;
+    font-size: 1rem;
+    font-weight: 600;
+    color: #0f172a;
+    outline: none;
+}
+.bts-input.serial-font {
+    font-family: 'JetBrains Mono', monospace;
+    letter-spacing: 0.02em;
+}
+.bts-input:focus {
+    border: 2px solid var(--bts-green);
+    box-shadow: 0 0 0 3px rgba(56, 142, 60, 0.14);
+}
+.bts-input-icon-btn {
+    position: absolute;
+    right: 5px; top: 50%;
+    transform: translateY(-50%);
+    width: 36px; height: 36px;
+    border: none;
+    background: transparent;
+    color: var(--bts-green);
+    font-size: 1.15rem;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.split-handle {
+    height: 12px;
+    background: #f1f5f9;
+    border-bottom: 1px solid #e2e8f0;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+}
+.split-handle::after {
+    content: '';
+    width: 34px; height: 4px;
+    border-radius: 2px;
+    background: #94a3b8;
+}
+
+.ws-table-zone {
+    flex-grow: 1;
+    overflow-y: auto;
+    padding-bottom: calc(86px + env(safe-area-inset-bottom));
+    background: #fff;
+}
+.bts-grid-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92rem;
+}
+.bts-grid-table th {
+    position: sticky;
+    top: 0;
+    background: #f8fafc;
+    border-bottom: 1.5px solid #cbd5e1;
+    padding: 9px 10px;
+    font-weight: 700;
+    color: #1e293b;
+    text-align: left;
+    white-space: nowrap;
+    z-index: 5;
+}
+.bts-grid-table td {
+    padding: 10px 10px;
+    border-bottom: 1px solid #e2e8f0;
+    vertical-align: middle;
+}
+.bts-grid-table tr.editing-row {
+    background: #e8f5e9 !important;
+}
+.serial-cell {
+    font-family: 'JetBrains Mono', monospace;
+    font-weight: 600;
+    color: #0f172a;
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+/* ============ 3 NÚT TRÒN DƯỚI ĐÁY ============ */
+.ws-round-actions {
+    position: fixed;
+    bottom: 0; left: 0; right: 0;
+    padding: 10px 24px calc(14px + env(safe-area-inset-bottom));
+    background: linear-gradient(to top, rgba(255,255,255,0.98) 75%, rgba(255,255,255,0));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    max-width: 560px;
+    margin: 0 auto;
+    z-index: 1200;
+    pointer-events: none;
+}
+.ws-round-btn {
+    pointer-events: auto;
+    width: 56px; height: 56px;
+    border-radius: 50%;
+    border: none;
+    background: var(--bts-green);
+    color: #fff;
+    font-size: 1.25rem;
+    box-shadow: 0 4px 14px rgba(46, 125, 50, 0.36);
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+    transition: transform 0.1s, background 0.15s;
+}
+.ws-round-btn:active { transform: scale(0.92); background: var(--bts-green-dark); }
+.ws-round-btn.center-scan {
+    width: 64px; height: 64px;
+    font-size: 1.45rem;
+}
+
+/* ============ FULLSCREEN SCANNER ============ */
+#fullscreen-scanner {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: #000;
+    z-index: 2000;
+    flex-direction: column;
+}
+#fullscreen-scanner.open { display: flex; }
+
+.fs-scan-header {
+    background: var(--bts-green);
+    color: #fff;
+    padding: calc(10px + env(safe-area-inset-top)) 12px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    z-index: 10;
+}
+.fs-scan-body {
+    position: relative;
+    flex-grow: 1;
+    overflow: hidden;
+    background: #000;
+}
+#fs-video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+#fs-html5qr-fallback {
+    width: 100%;
+    height: 100%;
+}
+#fs-html5qr-fallback video {
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: cover !important;
+}
+.fs-overlay-mask {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+}
+.fs-hint-pill {
+    background: rgba(0, 0, 0, 0.65);
+    color: #fff;
+    font-weight: 600;
+    font-size: 0.95rem;
+    padding: 8px 18px;
+    border-radius: 8px;
+    margin-bottom: 18px;
+    z-index: 2;
+}
+.fs-cutout-box {
+    width: 82%;
+    max-width: 360px;
+    height: 180px;
+    border: 2.5px solid #ffffff;
+    border-radius: 14px;
+    box-shadow: 0 0 0 4000px rgba(0, 0, 0, 0.62);
+    position: relative;
+}
+.fs-laser {
+    position: absolute;
+    left: 8px; right: 8px;
+    height: 2px;
+    background: #4ade80;
+    box-shadow: 0 0 8px #4ade80;
+    animation: fsLaser 1.8s infinite ease-in-out;
+}
+@keyframes fsLaser {
+    0% { top: 12%; }
+    50% { top: 88%; }
+    100% { top: 12%; }
+}
+.fs-cancel-btn {
+    position: absolute;
+    bottom: calc(36px + env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--rose);
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 12px 34px;
+    font-weight: 700;
+    font-size: 1rem;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.4);
+    z-index: 10;
+    cursor: pointer;
+}
+
+.file-item-card {
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.bts-toast {
+    position: fixed;
+    top: calc(68px + env(safe-area-inset-top));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 3000;
+    padding: 9px 16px;
+    border-radius: 8px;
+    font-weight: 600;
+    font-size: 0.85rem;
+    color: #fff;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.22);
+    display: none;
+    max-width: 92%;
+    text-align: center;
+}
+</style>
+</head>
+<body>
+
+<div id="bts-toast" class="bts-toast"></div>
+
+<!-- ==================== MÀN HÌNH CHÍNH ==================== -->
+<header class="bts-header">
+    <div class="bts-topbar">
+        <div class="d-flex align-items-center gap-2 overflow-hidden">
+            <a href="/" class="bts-icon-btn" title="Trang chủ"><i class="fa-solid fa-arrow-left"></i></a>
+            <span class="fw-bold fs-5 text-truncate">Barcode To Sheet</span>
+        </div>
+        <button type="button" class="bts-icon-btn" onclick="openSettingsModal()" title="Cài đặt">
+            <i class="fa-solid fa-gear"></i>
+        </button>
+    </div>
+    <div class="bts-tabs">
+        <button class="bts-tab active" data-tab="sheets" onclick="switchMainTab('sheets')">
+            <i class="fa-solid fa-table-cells"></i> Sheets
+        </button>
+        <button class="bts-tab" data-tab="files" onclick="switchMainTab('files')">
+            <i class="fa-regular fa-folder-open"></i> Files
+        </button>
+        <button class="bts-tab" data-tab="server" onclick="switchMainTab('server')">
+            <i class="fa-solid fa-cloud"></i> Server
+        </button>
+    </div>
+</header>
+
+<main class="container px-3 mx-auto" style="max-width: 680px;">
+    <!-- TAB 1: SHEETS -->
+    <section id="pane-sheets" class="main-pane pt-3">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <span class="fw-bold text-success">Tổng <span id="total-sheets-count">0</span> Phiếu</span>
+            <button type="button" class="btn btn-sm btn-light border rounded-pill px-3" onclick="toggleSheetsLayout()">
+                1 <i class="fa-solid fa-toggle-on text-success mx-1" id="layout-icon"></i> 2
+            </button>
+        </div>
+        <div id="sheets-grid" class="sheets-grid"></div>
+        <button type="button" class="bts-fab" onclick="openCreateModal()" title="Tạo phiếu mới">
+            <i class="fa-solid fa-plus"></i>
+        </button>
+    </section>
+
+    <!-- TAB 2: FILES -->
+    <section id="pane-files" class="main-pane d-none pt-3">
+        <input type="text" id="file-search-input" class="form-control mb-2" style="height:44px;border-radius:10px;"
+               placeholder="Tìm file theo tên..." oninput="renderFilesList()">
+        <div class="d-flex gap-2 mb-3">
+            <button class="btn btn-sm btn-secondary rounded-pill px-3 file-chip active" data-ext="all" onclick="setFileFilter('all', this)">Tất cả</button>
+            <button class="btn btn-sm btn-outline-secondary rounded-pill px-3 file-chip" data-ext="xlsx" onclick="setFileFilter('xlsx', this)">.xlsx</button>
+            <button class="btn btn-sm btn-outline-secondary rounded-pill px-3 file-chip" data-ext="csv" onclick="setFileFilter('csv', this)">.csv</button>
+        </div>
+        <div id="files-list-container"></div>
+    </section>
+
+    <!-- TAB 3: SERVER -->
+    <section id="pane-server" class="main-pane d-none pt-3">
+        <div class="bg-white border rounded-3 overflow-hidden shadow-sm">
+            <div class="p-2 px-3 border-bottom d-flex justify-content-between align-items-center bg-light">
+                <span class="fw-bold small text-success"><i class="fa-solid fa-database me-1"></i>Dữ liệu đã lưu Supabase</span>
+                <button class="btn btn-sm btn-outline-success" onclick="loadServerHistory(1)"><i class="fa-solid fa-rotate"></i></button>
+            </div>
+            <div class="p-2 border-bottom d-flex gap-2">
+                <input type="text" id="srv-batch-filter" class="form-control form-control-sm" placeholder="Lọc mã phiếu..." oninput="debounceSrvSearch()">
+                <input type="text" id="srv-serial-filter" class="form-control form-control-sm" placeholder="Tìm seri..." oninput="debounceSrvSearch()">
+            </div>
+            <div class="table-responsive" style="max-height:60vh;">
+                <table class="table table-sm table-hover align-middle mb-0" style="font-size:0.84rem;">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Seri / Phiếu</th>
+                            <th>Model</th>
+                            <th class="text-center">Trạng thái</th>
+                        </tr>
+                    </thead>
+                    <tbody id="srv-tbody"></tbody>
+                </table>
+            </div>
+            <div id="srv-pagination" class="p-2 border-top d-flex justify-content-center align-items-center gap-2"></div>
+        </div>
+    </section>
+</main>
+
+<!-- ==================== WORKSPACE: ENTER DATA TO SHEET ==================== -->
+<div id="sheet-workspace">
+    <div class="ws-header">
+        <div class="d-flex align-items-center gap-2 overflow-hidden">
+            <button type="button" class="bts-icon-btn" onclick="closeSheetWorkspace()">
+                <i class="fa-solid fa-arrow-left"></i>
+            </button>
+            <div class="overflow-hidden">
+                <div class="fw-bold text-truncate" style="font-size:1.02rem;">Enter Data to Sheet</div>
+                <div style="font-size:0.78rem; opacity:0.92;" id="ws-sheet-subtitle">29.10</div>
+            </div>
+        </div>
+        <div class="d-flex align-items-center gap-1">
+            <button type="button" id="ws-cloud-sync-btn" class="btn btn-sm btn-light text-success fw-bold rounded-pill px-3" onclick="syncCurrentSheet()">
+                <i class="fa-solid fa-cloud-arrow-up me-1"></i>Lưu DB (<span id="ws-unsynced-count">0</span>)
+            </button>
+            <div class="dropdown">
+                <button class="bts-icon-btn" data-bs-toggle="dropdown"><i class="fa-solid fa-ellipsis-vertical"></i></button>
+                <ul class="dropdown-menu dropdown-menu-end shadow border-0">
+                    <li><a class="dropdown-item" href="#" onclick="exportCurrentSheet('xlsx');return false;"><i class="fa-solid fa-file-excel text-success me-2"></i>Xuất file .xlsx</a></li>
+                    <li><a class="dropdown-item" href="#" onclick="exportCurrentSheet('csv');return false;"><i class="fa-solid fa-file-csv text-primary me-2"></i>Xuất file .csv</a></li>
+                    <li><hr class="dropdown-divider"></li>
+                    <li><a class="dropdown-item text-danger" href="#" onclick="clearAllRowsInSheet();return false;"><i class="fa-solid fa-trash-can me-2"></i>Xóa tất cả dòng</a></li>
+                </ul>
+            </div>
+        </div>
+    </div>
+
+    <!-- Nửa trên: 2 ô nhập seri & model (Không dropdown, lưu 0ms) -->
+    <div class="ws-form-zone">
+        <div class="mx-auto" style="max-width: 560px;">
+            <div class="bts-field-row">
+                <label class="bts-field-label" for="ws-seri-input">seri:</label>
+                <div class="bts-input-wrap">
+                    <input type="text" id="ws-seri-input" class="bts-input serial-font"
+                           placeholder="Enter seri" autocomplete="off"
+                           onkeypress="if(event.key==='Enter'){event.preventDefault();onSerialEnter();}">
+                    <button type="button" class="bts-input-icon-btn" onclick="openFullScreenScanner()" title="Quét mã vạch">
+                        <i class="fa-solid fa-barcode"></i>
+                    </button>
+                </div>
+            </div>
+
+            <div class="bts-field-row mb-0">
+                <label class="bts-field-label" for="ws-model-input">model:</label>
+                <div class="bts-input-wrap">
+                    <input type="text" id="ws-model-input" class="bts-input"
+                           placeholder="Enter model" autocomplete="off"
+                           onfocus="this.select()"
+                           onkeypress="if(event.key==='Enter'){event.preventDefault();saveCurrentRow();}">
+                    <button type="button" class="bts-input-icon-btn text-muted" onclick="document.getElementById('ws-model-input').value='';document.getElementById('ws-model-input').focus();" title="Xóa ô model">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="split-handle"></div>
+
+    <!-- Nửa dưới: Bảng S. No. | seri | model -->
+    <div class="ws-table-zone">
+        <table class="bts-grid-table">
+            <thead>
+                <tr>
+                    <th style="width: 68px; cursor:pointer;" onclick="toggleSortOrder()">
+                        S. No. <i class="fa-solid fa-arrows-up-down text-muted ms-1" style="font-size:0.75rem;"></i>
+                    </th>
+                    <th>seri</th>
+                    <th>model</th>
+                    <th style="width: 40px; text-align:center;">DB</th>
+                </tr>
+            </thead>
+            <tbody id="ws-table-body"></tbody>
+        </table>
+    </div>
+
+    <!-- 3 Nút tròn xanh dưới đáy -->
+    <div class="ws-round-actions">
+        <button type="button" class="ws-round-btn" onclick="clearFormInputs()" title="Xóa trắng ô nhập">
+            <i class="fa-solid fa-pen"></i>
+        </button>
+        <button type="button" class="ws-round-btn center-scan" onclick="openFullScreenScanner()" title="Quét mã vạch">
+            <i class="fa-solid fa-barcode"></i>
+        </button>
+        <button type="button" class="ws-round-btn" onclick="saveCurrentRow()" title="Lưu dòng vào bảng">
+            <i class="fa-solid fa-floppy-disk"></i>
+        </button>
+    </div>
+</div>
+
+<!-- ==================== MÀN HÌNH SCAN BARCODE TOÀN MÀN HÌNH ==================== -->
+<div id="fullscreen-scanner">
+    <div class="fs-scan-header">
+        <div class="d-flex align-items-center gap-2">
+            <button type="button" class="bts-icon-btn" onclick="closeFullScreenScanner()">
+                <i class="fa-solid fa-arrow-left"></i>
+            </button>
+            <span class="fw-bold fs-5">Scan Barcode</span>
+        </div>
+        <div class="d-flex align-items-center gap-1">
+            <button type="button" id="fs-torch-btn" class="bts-icon-btn" onclick="toggleScannerTorch()" title="Đèn Flash">
+                <i class="fa-solid fa-bolt"></i>
+            </button>
+            <button type="button" class="bts-icon-btn" onclick="switchScannerCamera()" title="Đổi Camera">
+                <i class="fa-solid fa-camera-rotate"></i>
+            </button>
+        </div>
+    </div>
+
+    <div class="fs-scan-body">
+        <video id="fs-video" autoplay playsinline muted></video>
+        <div id="fs-html5qr-fallback" class="d-none"></div>
+
+        <div class="fs-overlay-mask">
+            <div class="fs-hint-pill">Place barcode in the box</div>
+            <div class="fs-cutout-box" id="fs-target-box">
+                <div class="fs-laser"></div>
+            </div>
+        </div>
+
+        <button type="button" class="fs-cancel-btn" onclick="closeFullScreenScanner()">Cancel</button>
+    </div>
+</div>
+
+<!-- ==================== MODAL TẠO PHIẾU MỚI ==================== -->
+<div class="modal fade" id="createSheetModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 rounded-4 overflow-hidden">
+            <div class="modal-header text-white" style="background:var(--bts-green);">
+                <h5 class="modal-title fw-bold">Tạo Phiếu Mới</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body p-3">
+                <label class="form-label fw-bold small text-success">Tên phiếu / Mã lô (VD: 29.10, NH-30.11)</label>
+                <input type="text" id="new-sheet-name" maxlength="50" class="form-control mb-3" style="height:46px;font-weight:700;">
+                <div class="d-grid gap-2">
+                    <button type="button" class="btn text-white fw-bold" style="background:var(--bts-green);height:46px;" onclick="confirmCreateSheet()">
+                        Tạo &amp; Bắt Đầu Quét
+                    </button>
+                    <button type="button" class="btn btn-outline-success fw-semibold" onclick="document.getElementById('import-file-input').click()">
+                        <i class="fa-solid fa-file-import me-1"></i> Nhập từ file CSV / XLSX
+                    </button>
+                    <input type="file" id="import-file-input" accept=".xlsx,.xls,.csv" class="d-none" onchange="handleImportFile(event)">
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ==================== MODAL CÀI ĐẶT ==================== -->
+<div class="modal fade" id="settingsModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 rounded-4 overflow-hidden">
+            <div class="modal-header text-white" style="background:var(--bts-green);">
+                <h5 class="modal-title fw-bold">Settings</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="form-check form-switch py-2 border-bottom d-flex justify-content-between align-items-center ps-0">
+                    <div>
+                        <div class="fw-semibold">Giữ lại Model vừa nhập cho lượt sau</div>
+                        <div class="small text-muted">Không phải gõ lại model khi quét nhiều máy cùng loại</div>
+                    </div>
+                    <input class="form-check-input ms-2" type="checkbox" id="set-keep-model" onchange="saveSettings()">
+                </div>
+                <div class="form-check form-switch py-2 border-bottom d-flex justify-content-between align-items-center ps-0">
+                    <div>
+                        <div class="fw-semibold">Tự động lưu ngay khi quét xong Seri</div>
+                        <div class="small text-muted">Nếu ô Model đã có sẵn mã, quét xong là tự thêm dòng luôn</div>
+                    </div>
+                    <input class="form-check-input ms-2" type="checkbox" id="set-auto-save" onchange="saveSettings()">
+                </div>
+                <div class="form-check form-switch py-2 border-bottom d-flex justify-content-between align-items-center ps-0">
+                    <div>
+                        <div class="fw-semibold">Bật đèn Flash mặc định khi quét</div>
+                        <div class="small text-muted">Hữu ích khi quét mã trong kho thiếu sáng</div>
+                    </div>
+                    <input class="form-check-input ms-2" type="checkbox" id="set-torch-default" onchange="saveSettings()">
+                </div>
+                <div class="form-check form-switch py-2 border-bottom d-flex justify-content-between align-items-center ps-0">
+                    <div>
+                        <div class="fw-semibold">Include Headers khi xuất Excel/CSV</div>
+                        <div class="small text-muted">Xuất kèm dòng tiêu đề cột</div>
+                    </div>
+                    <input class="form-check-input ms-2" type="checkbox" id="set-include-headers" onchange="saveSettings()">
+                </div>
+                <div class="form-check form-switch py-2 d-flex justify-content-between align-items-center ps-0">
+                    <div>
+                        <div class="fw-semibold">Left-Hand Mode</div>
+                        <div class="small text-muted">Chuyển nút + sang cạnh trái màn hình</div>
+                    </div>
+                    <input class="form-check-input ms-2" type="checkbox" id="set-left-hand" onchange="saveSettings()">
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+(function() {
+    const SHEETS_KEY = 'bts_printer_sheets_v4';
+    const SETTINGS_KEY = 'bts_printer_settings_v4';
+    const PRINTERS_CACHE_KEY = 'bts_printers_list_cache_v1';
+    const IDB_NAME = 'bts_exported_files_db';
+    const IDB_STORE = 'files';
+
+    let sheets = [];
+    let activeSheetId = null;
+    let editingRowIndex = null;
+    let sortNewestFirst = false;
+    let cachedPrinters = []; // Danh mục máy in tải ngầm trong RAM
+    let twoColumnLayout = true;
+    let fileFilter = 'all';
+    let storedFiles = [];
+
+    let settings = {
+        keepLastModel: true,
+        autoSaveNext: false,
+        torchDefault: false,
+        includeHeaders: true,
+        leftHandMode: false
+    };
+
+    // Scanner state
+    let mediaStream = null;
+    let scanLoopActive = false;
+    let html5QrFallback = null;
+    let facingMode = 'environment';
+    let torchEnabled = false;
+    let srvSearchTimer = null;
+
+    // ==========================================
+    // AUDIO BEEP
+    // ==========================================
+    const Beep = {
+        ctx: null,
+        ok() {
+            try {
+                if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                const osc = this.ctx.createOscillator(), g = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(1400, this.ctx.currentTime);
+                g.gain.setValueAtTime(0.16, this.ctx.currentTime);
+                g.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.11);
+                osc.connect(g); g.connect(this.ctx.destination);
+                osc.start(); osc.stop(this.ctx.currentTime + 0.11);
+                if ('vibrate' in navigator) navigator.vibrate(50);
+            } catch (e) {}
+        },
+        err() {
+            try {
+                if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                const osc = this.ctx.createOscillator(), g = this.ctx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(180, this.ctx.currentTime);
+                g.gain.setValueAtTime(0.18, this.ctx.currentTime);
+                g.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.25);
+                osc.connect(g); g.connect(this.ctx.destination);
+                osc.start(); osc.stop(this.ctx.currentTime + 0.25);
+                if ('vibrate' in navigator) navigator.vibrate([90, 40, 90]);
+            } catch (e) {}
+        }
+    };
+
+    // ==========================================
+    // TẢI NGẦM DANH MỤC MÁY IN 1 LẦN (KHÔNG CHẶN THAO TÁC NHẬP)
+    // ==========================================
+    async function preloadPrintersInBackground() {
+        try {
+            const localRaw = localStorage.getItem(PRINTERS_CACHE_KEY);
+            if (localRaw) cachedPrinters = JSON.parse(localRaw);
+        } catch (e) {}
+
+        try {
+            let all = [];
+            let page = 1;
+            let totalPages = 1;
+            while (page <= totalPages && page <= 10) {
+                const res = await fetch(`/api/inventory/printers?page=${page}&page_size=100`);
+                if (!res.ok) break;
+                const json = await res.json();
+                all = all.concat(json.data || []);
+                totalPages = (json.pagination && json.pagination.total_pages) || 1;
+                page++;
+            }
+            if (all.length > 0) {
+                cachedPrinters = all;
+                localStorage.setItem(PRINTERS_CACHE_KEY, JSON.stringify(all));
+            }
+        } catch (e) {}
+    }
+
+    function matchPrinterIdSync(modelText) {
+        const key = String(modelText || '').trim().toUpperCase();
+        if (!key || !cachedPrinters.length) return 0;
+
+        // 1. Khớp chính xác model_code (VD: 6830 -> 6830)
+        const exact = cachedPrinters.find(p => String(p.model_code || '').toUpperCase() === key);
+        if (exact) return exact.id;
+
+        // 2. Khớp hậu tố model_code (VD: 6830 -> iX6830, LBP6830)
+        const suffix = cachedPrinters.find(p => String(p.model_code || '').toUpperCase().endsWith(key));
+        if (suffix) return suffix.id;
+
+        // 3. Khớp chứa chuỗi con
+        const partial = cachedPrinters.find(p =>
+            String(p.model_code || '').toUpperCase().includes(key) ||
+            `${p.brand_name || ''} ${p.model_code || ''}`.toUpperCase().includes(key)
+        );
+        return partial ? partial.id : 0;
+    }
+
+    // ==========================================
+    // INDEXEDDB CHO TAB FILES
+    // ==========================================
+    function openFilesDB() {
+        return new Promise((resolve, reject) => {
+            const req = indexedDB.open(IDB_NAME, 1);
+            req.onupgradeneeded = e => {
+                if (!e.target.result.objectStoreNames.contains(IDB_STORE)) {
+                    e.target.result.createObjectStore(IDB_STORE, { keyPath: 'id' });
+                }
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+    }
+    async function saveFileToIDB(rec) {
+        const db = await openFilesDB();
+        return new Promise((res, rej) => {
+            const tx = db.transaction(IDB_STORE, 'readwrite');
+            tx.objectStore(IDB_STORE).put(rec);
+            tx.oncomplete = () => res();
+            tx.onerror = () => rej(tx.error);
+        });
+    }
+    async function getFilesFromIDB() {
+        try {
+            const db = await openFilesDB();
+            return new Promise((res) => {
+                const tx = db.transaction(IDB_STORE, 'readonly');
+                const req = tx.objectStore(IDB_STORE).getAll();
+                req.onsuccess = () => res((req.result || []).sort((a, b) => b.exportedAt - a.exportedAt));
+                req.onerror = () => res([]);
+            });
+        } catch (e) { return []; }
+    }
+    async function deleteFileFromIDB(id) {
+        const db = await openFilesDB();
+        return new Promise((res) => {
+            const tx = db.transaction(IDB_STORE, 'readwrite');
+            tx.objectStore(IDB_STORE).delete(id);
+            tx.oncomplete = () => res();
+        });
+    }
+
+    // ==========================================
+    // KHỞI TẠO
+    // ==========================================
+    document.addEventListener('DOMContentLoaded', async () => {
+        try {
+            const s = localStorage.getItem(SETTINGS_KEY);
+            if (s) settings = { ...settings, ...JSON.parse(s) };
+        } catch (e) {}
+        document.body.classList.toggle('left-hand-mode', !!settings.leftHandMode);
+
+        try {
+            const raw = localStorage.getItem(SHEETS_KEY) || localStorage.getItem('bts_printer_sheets_v3');
+            sheets = raw ? JSON.parse(raw) : [];
+        } catch (e) { sheets = []; }
+
+        renderSheetsGrid();
+        preloadPrintersInBackground();
+        storedFiles = await getFilesFromIDB();
+        renderFilesList();
+    });
+
+    function saveSheets() {
+        try { localStorage.setItem(SHEETS_KEY, JSON.stringify(sheets)); } catch (e) {}
+    }
+
+    window.switchMainTab = function(tab) {
+        document.querySelectorAll('.bts-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+        document.querySelectorAll('.main-pane').forEach(p => p.classList.add('d-none'));
+        document.getElementById('pane-' + tab).classList.remove('d-none');
+        if (tab === 'files') getFilesFromIDB().then(list => { storedFiles = list; renderFilesList(); });
+        if (tab === 'server') loadServerHistory(1);
+    };
+
+    // ==========================================
+    // QUẢN LÝ SHEETS
+    // ==========================================
+    window.toggleSheetsLayout = function() {
+        twoColumnLayout = !twoColumnLayout;
+        document.getElementById('sheets-grid').classList.toggle('single-col', !twoColumnLayout);
+        document.getElementById('layout-icon').className = twoColumnLayout
+            ? 'fa-solid fa-toggle-on text-success mx-1'
+            : 'fa-solid fa-toggle-off text-secondary mx-1';
+    };
+
+    function renderSheetsGrid() {
+        const grid = document.getElementById('sheets-grid');
+        document.getElementById('total-sheets-count').textContent = sheets.length;
+        if (sheets.length === 0) {
+            grid.innerHTML = `<div class="text-center py-5 text-muted" style="grid-column:1/-1;">
+                <p class="fw-semibold mb-1">Chưa có phiếu nào</p>
+                <p class="small">Bấm nút <strong>+</strong> để tạo phiếu mới (VD: 29.10)</p>
+            </div>`;
+            return;
+        }
+        grid.innerHTML = sheets.map(sh => {
+            const count = (sh.items || []).length;
+            const unsynced = (sh.items || []).filter(i => i.status !== 'saved').length;
+            return `
+            <div class="sheet-card">
+                <div>
+                    <div class="d-flex justify-content-between align-items-start gap-1">
+                        <h3 class="sheet-card-title" onclick="openSheet('${sh.id}')">${esc(sh.name)}</h3>
+                        <div class="dropdown">
+                            <button class="btn btn-sm p-1 text-muted" data-bs-toggle="dropdown"><i class="fa-solid fa-ellipsis-vertical"></i></button>
+                            <ul class="dropdown-menu dropdown-menu-end shadow-sm border-0">
+                                <li><a class="dropdown-item" href="#" onclick="openSheet('${sh.id}');return false;">Mở phiếu</a></li>
+                                <li><a class="dropdown-item" href="#" onclick="exportSheetById('${sh.id}','xlsx');return false;">Xuất .xlsx</a></li>
+                                <li><a class="dropdown-item text-danger" href="#" onclick="deleteSheet('${sh.id}');return false;">Xóa phiếu</a></li>
+                            </ul>
+                        </div>
+                    </div>
+                    <div class="small text-muted mt-1">${formatDateTime(sh.createdAt)}</div>
+                    <div class="small mt-1"><strong>${count}</strong> mã ${unsynced > 0 ? `<span class="text-warning">(${unsynced} chưa lưu DB)</span>` : ''}</div>
+                </div>
+                <div class="d-flex justify-content-end gap-2 mt-2">
+                    <button class="sheet-mini-btn" onclick="openSheet('${sh.id}')" title="Nhập dữ liệu"><i class="fa-solid fa-pen"></i></button>
+                    <button class="sheet-mini-btn" onclick="exportSheetById('${sh.id}','xlsx')" title="Xuất Excel"><i class="fa-solid fa-file-export"></i></button>
+                </div>
+            </div>`;
+        }).join('');
+    }
+
+    let createModal = null;
+    window.openCreateModal = function() {
+        const d = new Date();
+        document.getElementById('new-sheet-name').value = `${String(d.getDate()).padStart(2,'0')}.${String(d.getMonth()+1).padStart(2,'0')}`;
+        createModal = bootstrap.Modal.getOrCreateInstance(document.getElementById('createSheetModal'));
+        createModal.show();
+    };
+
+    window.confirmCreateSheet = function() {
+        const name = document.getElementById('new-sheet-name').value.trim().slice(0, 50);
+        if (!name) return showToast('Vui lòng nhập tên phiếu!', 'danger');
+        const sh = { id: 'sh_' + Date.now(), name, createdAt: new Date().toISOString(), items: [] };
+        sheets.unshift(sh);
+        saveSheets();
+        renderSheetsGrid();
+        if (createModal) createModal.hide();
+        openSheet(sh.id);
+    };
+
+    window.handleImportFile = function(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = ev => {
+            try {
+                const wb = XLSX.read(ev.target.result, { type: 'array' });
+                const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+                const items = rows.map(r => {
+                    const seri = String(r['seri'] || r['Serial Number'] || r['Serial'] || Object.values(r)[0] || '').trim().toUpperCase();
+                    const model = String(r['model'] || r['Model'] || r['Model Máy In'] || '').trim();
+                    const pid = parseInt(r['printer_id'] || r['Printer ID'] || 0, 10) || matchPrinterIdSync(model);
+                    return seri ? { serial_number: seri, model_display: model, printer_id: pid, scan_source: 'import', status: 'pending' } : null;
+                }).filter(Boolean);
+                const sh = { id: 'sh_' + Date.now(), name: file.name.replace(/\.(xlsx|xls|csv)$/i, '').slice(0, 50), createdAt: new Date().toISOString(), items };
+                sheets.unshift(sh);
+                saveSheets();
+                renderSheetsGrid();
+                if (createModal) createModal.hide();
+                openSheet(sh.id);
+            } catch (err) { showToast('Lỗi đọc file!', 'danger'); }
+            e.target.value = '';
+        };
+        reader.readAsArrayBuffer(file);
+    };
+
+    window.deleteSheet = function(id) {
+        if (!confirm('Xóa phiếu này?')) return;
+        sheets = sheets.filter(s => s.id !== id);
+        saveSheets();
+        renderSheetsGrid();
+    };
+
+    // ==========================================
+    // WORKSPACE: ENTER DATA TO SHEET (LƯU 0MS)
+    // ==========================================
+    function getActiveSheet() { return sheets.find(s => s.id === activeSheetId); }
+
+    window.openSheet = function(id) {
+        const sh = sheets.find(s => s.id === id);
+        if (!sh) return;
+        activeSheetId = id;
+        editingRowIndex = null;
+        document.getElementById('ws-sheet-subtitle').textContent = sh.name;
+        document.getElementById('sheet-workspace').classList.add('open');
+
+        // Nếu phiếu đã có dòng trước đó, điền sẵn model của dòng gần nhất cho tiện
+        const lastModel = (sh.items && sh.items.length > 0 && settings.keepLastModel)
+            ? sh.items[sh.items.length - 1].model_display
+            : '';
+        document.getElementById('ws-seri-input').value = '';
+        document.getElementById('ws-model-input').value = lastModel;
+
+        renderWorkspaceTable();
+        setTimeout(() => document.getElementById('ws-seri-input').focus(), 100);
+    };
+
+    window.closeSheetWorkspace = function() {
+        closeFullScreenScanner();
+        activeSheetId = null;
+        document.getElementById('sheet-workspace').classList.remove('open');
+        renderSheetsGrid();
+    };
+
+    window.onSerialEnter = function() {
+        const seriVal = document.getElementById('ws-seri-input').value.trim();
+        if (!seriVal) return;
+        const modelInput = document.getElementById('ws-model-input');
+        if (modelInput.value.trim() && settings.autoSaveNext) {
+            saveCurrentRow();
+        } else {
+            modelInput.focus();
+            modelInput.select();
+        }
+    };
+
+    // Lưu dòng xuống bảng ngay lập tức (0ms - không gọi API, không dropdown)
+    window.saveCurrentRow = function(scanSourceOverride) {
+        const sh = getActiveSheet();
+        if (!sh) return;
+
+        const seriInput = document.getElementById('ws-seri-input');
+        const modelInput = document.getElementById('ws-model-input');
+        const seri = seriInput.value.trim().toUpperCase();
+        const modelRaw = modelInput.value.trim();
+
+        if (!seri) {
+            Beep.err();
+            showToast('Chưa có mã seri!', 'danger');
+            seriInput.focus();
+            return;
+        }
+        if (!modelRaw) {
+            Beep.err();
+            showToast('Vui lòng nhập model máy!', 'warning');
+            modelInput.focus();
+            return;
+        }
+
+        const dupIdx = sh.items.findIndex((item, idx) => item.serial_number === seri && idx !== editingRowIndex);
+        if (dupIdx !== -1) {
+            Beep.err();
+            showToast(`MÃ TRÙNG: ${seri} đã có ở dòng ${dupIdx + 1}!`, 'danger');
+            seriInput.select();
+            return;
+        }
+
+        const matchedId = matchPrinterIdSync(modelRaw);
+
+        const rowObj = {
+            serial_number: seri,
+            printer_id: matchedId,
+            model_display: modelRaw,
+            scan_source: scanSourceOverride || seriInput.dataset.source || 'manual',
+            status: 'pending',
+            created_at: new Date().toISOString()
+        };
+
+        if (editingRowIndex !== null && sh.items[editingRowIndex]) {
+            sh.items[editingRowIndex] = { ...sh.items[editingRowIndex], ...rowObj };
+            editingRowIndex = null;
+        } else {
+            sh.items.push(rowObj);
+        }
+
+        Beep.ok();
+        saveSheets();
+        renderWorkspaceTable();
+
+        // Xóa trắng ô seri để sẵn sàng quét lượt tiếp theo
+        seriInput.value = '';
+        delete seriInput.dataset.source;
+        if (!settings.keepLastModel) {
+            modelInput.value = '';
+        }
+        seriInput.focus();
+    };
+
+    window.clearFormInputs = function() {
+        editingRowIndex = null;
+        const seriInput = document.getElementById('ws-seri-input');
+        seriInput.value = '';
+        delete seriInput.dataset.source;
+        document.getElementById('ws-model-input').value = '';
+        renderWorkspaceTable();
+        seriInput.focus();
+    };
+
+    window.editRow = function(idx) {
+        const sh = getActiveSheet();
+        if (!sh || !sh.items[idx]) return;
+        editingRowIndex = idx;
+        const item = sh.items[idx];
+        document.getElementById('ws-seri-input').value = item.serial_number;
+        document.getElementById('ws-model-input').value = item.model_display;
+        renderWorkspaceTable();
+        document.getElementById('ws-seri-input').focus();
+    };
+
+    window.toggleSortOrder = function() {
+        sortNewestFirst = !sortNewestFirst;
+        renderWorkspaceTable();
+    };
+
+    function renderWorkspaceTable() {
+        const sh = getActiveSheet();
+        if (!sh) return;
+        const tbody = document.getElementById('ws-table-body');
+        const unsynced = sh.items.filter(i => i.status !== 'saved').length;
+        document.getElementById('ws-unsynced-count').textContent = unsynced;
+
+        if (sh.items.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="4" class="text-center py-5 text-muted">Chưa có dòng dữ liệu nào. Bấm nút quét mã bên dưới để bắt đầu.</td></tr>`;
+            return;
+        }
+
+        const indexed = sh.items.map((item, idx) => ({ item, idx }));
+        if (sortNewestFirst) indexed.reverse();
+
+        tbody.innerHTML = indexed.map(({ item, idx }) => {
+            const isEditing = idx === editingRowIndex;
+            const dbIcon = item.status === 'saved'
+                ? '<i class="fa-solid fa-circle-check text-success" title="Đã lưu DB"></i>'
+                : (item.status === 'duplicate'
+                    ? '<i class="fa-solid fa-circle-exclamation text-danger" title="Trùng trên DB"></i>'
+                    : '<i class="fa-regular fa-clock text-warning" title="Chưa đồng bộ DB"></i>');
+            return `
+            <tr class="${isEditing ? 'editing-row' : ''}" onclick="editRow(${idx})">
+                <td>${idx + 1}</td>
+                <td class="serial-cell">${esc(item.serial_number)}</td>
+                <td>${esc(item.model_display)}</td>
+                <td class="text-center">${dbIcon}</td>
+            </tr>`;
+        }).join('');
+
+        if (!sortNewestFirst) {
+            const zone = document.querySelector('.ws-table-zone');
+            zone.scrollTop = zone.scrollHeight;
+        }
+    }
+
+    window.clearAllRowsInSheet = function() {
+        const sh = getActiveSheet();
+        if (!sh || sh.items.length === 0) return;
+        if (confirm('Xóa toàn bộ các dòng trong phiếu này?')) {
+            sh.items = [];
+            editingRowIndex = null;
+            saveSheets();
+            renderWorkspaceTable();
+        }
+    };
+
+    // ==========================================
+    // FULL-SCREEN SCANNER (2-FRAME CONSENSUS + CHỈ ĐỌC MÃ SERI 1D/QR)
+    // ==========================================
+    window.openFullScreenScanner = async function() {
+        const modal = document.getElementById('fullscreen-scanner');
+        const video = document.getElementById('fs-video');
+        const fallbackDiv = document.getElementById('fs-html5qr-fallback');
+        modal.classList.add('open');
+        torchEnabled = false;
+        document.getElementById('fs-torch-btn').style.color = '#fff';
+
+        if ('BarcodeDetector' in window) {
+            video.classList.remove('d-none');
+            fallbackDiv.classList.add('d-none');
+            try {
+                mediaStream = await navigator.mediaDevices.getUserMedia({
+                    audio: false,
+                    video: {
+                        facingMode: { ideal: facingMode },
+                        width: { ideal: 1920 },
+                        height: { ideal: 1080 },
+                        focusMode: { ideal: 'continuous' }
+                    }
+                });
+                video.srcObject = mediaStream;
+                await video.play();
+
+                if (settings.torchDefault) {
+                    setTimeout(() => applyTorch(true), 300);
+                }
+
+                // Loại bỏ ean_13/upc_a để tránh quét nhầm mã vạch sản phẩm cạnh tem seri
+                const detector = new window.BarcodeDetector({
+                    formats: ['code_128', 'code_39', 'code_93', 'qr_code', 'data_matrix']
+                });
+                scanLoopActive = true;
+                runNativeDetectLoop(video, detector);
+                return;
+            } catch (err) {
+                console.warn('BarcodeDetector fallback:', err);
+            }
+        }
+
+        // Fallback html5-qrcode (cũng yêu cầu khớp 2 lần liên tiếp)
+        video.classList.add('d-none');
+        fallbackDiv.classList.remove('d-none');
+        html5QrFallback = new Html5Qrcode('fs-html5qr-fallback');
+        let lastCandidate = '';
+        let hitCount = 0;
+
+        try {
+            await html5QrFallback.start(
+                { facingMode },
+                { fps: 12, qrbox: { width: 280, height: 140 } },
+                (decodedText) => {
+                    const val = String(decodedText || '').trim().toUpperCase();
+                    if (!val) return;
+                    if (val === lastCandidate) {
+                        hitCount++;
+                    } else {
+                        lastCandidate = val;
+                        hitCount = 1;
+                    }
+                    if (hitCount >= 2) {
+                        onSingleBarcodeCaptured(val);
+                    }
+                }
+            );
+        } catch (err) {
+            showToast('Không thể mở Camera: ' + (err.message || err), 'danger');
+            closeFullScreenScanner();
+        }
+    };
+
+    async function runNativeDetectLoop(video, detector) {
+        let lastCandidate = '';
+        let hitCount = 0;
+
+        while (scanLoopActive && mediaStream) {
+            if (video.readyState >= 2) {
+                try {
+                    const barcodes = await detector.detect(video);
+                    if (barcodes && barcodes.length > 0) {
+                        const vw = video.videoWidth || 1;
+                        const vh = video.videoHeight || 1;
+                        const valid = barcodes.find(b => {
+                            if (!b.boundingBox) return true;
+                            const cx = (b.boundingBox.x + b.boundingBox.width / 2) / vw;
+                            const cy = (b.boundingBox.y + b.boundingBox.height / 2) / vh;
+                            return cx >= 0.12 && cx <= 0.88 && cy >= 0.25 && cy <= 0.75;
+                        });
+                        if (valid && valid.rawValue) {
+                            const val = String(valid.rawValue).trim().toUpperCase();
+                            if (val === lastCandidate) {
+                                hitCount++;
+                            } else {
+                                lastCandidate = val;
+                                hitCount = 1;
+                            }
+                            // Khớp 2 khung hình liên tiếp mới chốt -> chống mờ nét, sai ký tự
+                            if (hitCount >= 2) {
+                                onSingleBarcodeCaptured(val);
+                                return;
+                            }
+                        }
+                    } else {
+                        hitCount = 0;
+                    }
+                } catch (e) {}
+            }
+            await new Promise(r => setTimeout(r, 130));
+        }
+    }
+
+    function onSingleBarcodeCaptured(clean) {
+        if (!clean) return;
+        Beep.ok();
+        closeFullScreenScanner();
+
+        const seriInput = document.getElementById('ws-seri-input');
+        const modelInput = document.getElementById('ws-model-input');
+        seriInput.value = clean;
+        seriInput.dataset.source = 'camera';
+
+        if (modelInput.value.trim() && settings.autoSaveNext) {
+            saveCurrentRow('camera');
+        } else {
+            modelInput.focus();
+            modelInput.select();
+        }
+    }
+
+    window.closeFullScreenScanner = function() {
+        scanLoopActive = false;
+        torchEnabled = false;
+        if (mediaStream) {
+            mediaStream.getTracks().forEach(t => t.stop());
+            mediaStream = null;
+        }
+        document.getElementById('fs-video').srcObject = null;
+
+        if (html5QrFallback) {
+            html5QrFallback.stop().catch(() => {}).finally(() => { html5QrFallback = null; });
+        }
+        document.getElementById('fullscreen-scanner').classList.remove('open');
+    };
+
+    async function applyTorch(state) {
+        try {
+            if (mediaStream) {
+                const track = mediaStream.getVideoTracks()[0];
+                const caps = track.getCapabilities ? track.getCapabilities() : {};
+                if (caps.torch) {
+                    await track.applyConstraints({ advanced: [{ torch: state }] });
+                    torchEnabled = state;
+                    document.getElementById('fs-torch-btn').style.color = state ? '#ffeb3b' : '#fff';
+                }
+            }
+        } catch (e) {}
+    }
+
+    window.toggleScannerTorch = function() { applyTorch(!torchEnabled); };
+
+    window.switchScannerCamera = async function() {
+        facingMode = facingMode === 'environment' ? 'user' : 'environment';
+        closeFullScreenScanner();
+        await openFullScreenScanner();
+    };
+
+    // ==========================================
+    // ĐỒNG BỘ LÊN SUPABASE (/api/inventory/scan-serial/batch)
+    // ==========================================
+    window.syncCurrentSheet = async function() {
+        const sh = getActiveSheet();
+        if (!sh) return;
+        const pending = sh.items.filter(i => i.status !== 'saved');
+        if (pending.length === 0) return showToast('Tất cả dòng đã đồng bộ lên DB!', 'info');
+
+        // Đối chiếu lại lần cuối với danh mục máy in mới nhất
+        await preloadPrintersInBackground();
+        pending.forEach(item => {
+            if (!item.printer_id) {
+                item.printer_id = matchPrinterIdSync(item.model_display);
+            }
+        });
+        saveSheets();
+
+        const missing = pending.filter(i => !i.printer_id);
+        if (missing.length > 0) {
+            const unknownModels = [...new Set(missing.map(m => m.model_display))].join(', ');
+            return showToast(`Model chưa có trong danh mục DB: ${unknownModels}`, 'warning');
+        }
+
+        const btn = document.getElementById('ws-cloud-sync-btn');
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Đang lưu...';
+
+        try {
+            const res = await fetch('/api/inventory/scan-serial/batch', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    batch_code: sh.name.slice(0, 50),
+                    items: pending.map(i => ({
+                        serial_number: i.serial_number,
+                        printer_id: i.printer_id,
+                        scan_source: i.scan_source || 'scanner'
+                    }))
+                })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Lỗi đồng bộ');
+
+            const map = {};
+            (data.results || []).forEach(r => { map[r.serial_number] = r; });
+            sh.items.forEach(item => {
+                if (map[item.serial_number]) item.status = map[item.serial_number].status;
+            });
+            saveSheets();
+            renderWorkspaceTable();
+
+            const sum = data.summary || {};
+            if (!sum.duplicate && !sum.error) {
+                Beep.ok();
+                showToast(`Đã lưu ${sum.saved} mã lên Supabase!`, 'success');
+            } else {
+                Beep.err();
+                showToast(`Lưu: ${sum.saved} | Trùng DB: ${sum.duplicate} | Lỗi: ${sum.error}`, 'warning');
+            }
+        } catch (err) {
+            Beep.err();
+            showToast(err.message || 'Lỗi kết nối server', 'danger');
+        } finally {
+            btn.disabled = false;
+            const left = sh.items.filter(i => i.status !== 'saved').length;
+            btn.innerHTML = `<i class="fa-solid fa-cloud-arrow-up me-1"></i>Lưu DB (<span id="ws-unsynced-count">${left}</span>)`;
+        }
+    };
+
+    // ==========================================
+    // XUẤT FILE EXCEL / CSV & TAB FILES
+    // ==========================================
+    window.exportCurrentSheet = function(ext) {
+        if (activeSheetId) exportSheetById(activeSheetId, ext);
+    };
+
+    window.exportSheetById = async function(sheetId, ext) {
+        const sh = sheets.find(s => s.id === sheetId);
+        if (!sh || sh.items.length === 0) return showToast('Phiếu trống!', 'warning');
+
+        const rows = sh.items.map((item, i) => ({
+            'S. No.': i + 1,
+            'seri': item.serial_number,
+            'model': item.model_display
+        }));
+        const ws = XLSX.utils.json_to_sheet(rows, { skipHeader: !settings.includeHeaders });
+        ws['!cols'] = [{ wch: 8 }, { wch: 24 }, { wch: 20 }];
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+
+        const filename = `${sh.name.replace(/[\\/:*?"<>|]/g, '_')}.${ext}`;
+        const wbout = XLSX.write(wb, { bookType: ext === 'csv' ? 'csv' : 'xlsx', type: 'array' });
+        const blob = new Blob([wbout], {
+            type: ext === 'csv' ? 'text/csv;charset=utf-8;' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        });
+
+        await saveFileToIDB({ id: 'f_' + Date.now(), filename, ext, size: blob.size, exportedAt: Date.now(), blob });
+        downloadBlob(blob, filename);
+        Beep.ok();
+        showToast(`Đã xuất ${filename}`, 'success');
+    };
+
+    function downloadBlob(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = filename;
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1200);
+    }
+
+    window.setFileFilter = function(ext, btn) {
+        fileFilter = ext;
+        document.querySelectorAll('.file-chip').forEach(b => {
+            b.className = 'btn btn-sm btn-outline-secondary rounded-pill px-3 file-chip';
+        });
+        btn.className = 'btn btn-sm btn-secondary rounded-pill px-3 file-chip active';
+        renderFilesList();
+    };
+
+    window.renderFilesList = function() {
+        const box = document.getElementById('files-list-container');
+        const kw = (document.getElementById('file-search-input').value || '').trim().toLowerCase();
+        const list = storedFiles.filter(f => (fileFilter === 'all' || f.ext === fileFilter) && (!kw || f.filename.toLowerCase().includes(kw)));
+        if (list.length === 0) {
+            box.innerHTML = `<div class="text-center py-5 text-muted">Chưa có file nào được xuất</div>`;
+            return;
+        }
+        box.innerHTML = list.map(f => `
+            <div class="file-item-card">
+                <div class="overflow-hidden">
+                    <div class="fw-bold text-truncate">${esc(f.filename)}</div>
+                    <div class="small text-muted">${(f.size / 1024).toFixed(1)} KB · ${formatDateTime(f.exportedAt)}</div>
+                </div>
+                <div class="d-flex gap-1">
+                    <button class="btn btn-sm btn-light" onclick="downloadStored('${f.id}')" title="Tải về"><i class="fa-solid fa-download"></i></button>
+                    <button class="btn btn-sm btn-light" onclick="shareStored('${f.id}')" title="Chia sẻ Zalo"><i class="fa-solid fa-share-nodes"></i></button>
+                    <button class="btn btn-sm btn-light text-danger" onclick="deleteStored('${f.id}')" title="Xóa"><i class="fa-solid fa-trash-can"></i></button>
+                </div>
+            </div>
+        `).join('');
+    };
+
+    window.downloadStored = id => { const f = storedFiles.find(x => x.id === id); if (f) downloadBlob(f.blob, f.filename); };
+    window.shareStored = async id => {
+        const f = storedFiles.find(x => x.id === id);
+        if (!f) return;
+        const fileObj = new File([f.blob], f.filename, { type: f.blob.type });
+        if (navigator.canShare && navigator.canShare({ files: [fileObj] })) {
+            try { await navigator.share({ files: [fileObj], title: f.filename }); return; } catch (e) {}
+        }
+        downloadBlob(f.blob, f.filename);
+    };
+    window.deleteStored = async id => {
+        if (!confirm('Xóa file này?')) return;
+        await deleteFileFromIDB(id);
+        storedFiles = storedFiles.filter(x => x.id !== id);
+        renderFilesList();
+    };
+
+    // ==========================================
+    // SERVER TAB & SETTINGS
+    // ==========================================
+    window.loadServerHistory = async function(page) {
+        const tbody = document.getElementById('srv-tbody');
+        const batch = document.getElementById('srv-batch-filter').value.trim();
+        const q = document.getElementById('srv-serial-filter').value.trim();
+        tbody.innerHTML = '<tr><td colspan="3" class="text-center py-3 text-muted">Đang tải...</td></tr>';
+        try {
+            let url = `/api/inventory/history?page=${page}&page_size=20`;
+            if (batch) url += `&batch_code=${encodeURIComponent(batch)}`;
+            if (q) url += `&serial_search=${encodeURIComponent(q)}`;
+            const res = await fetch(url);
+            const json = await res.json();
+            const list = json.data || [];
+            const pg = json.pagination || { page: 1, total_pages: 1 };
+            tbody.innerHTML = list.length ? list.map(r => `
+                <tr>
+                    <td>
+                        <div class="serial-cell">${esc(r.serial_number)}</div>
+                        <div class="small text-success">${esc(r.batch_code || '')}</div>
+                    </td>
+                    <td class="small">${esc((r.list_printer || {}).model_code || '')}</td>
+                    <td class="text-center"><span class="badge bg-light text-dark border">${esc(r.status)}</span></td>
+                </tr>
+            `).join('') : '<tr><td colspan="3" class="text-center py-3 text-muted">Không có dữ liệu</td></tr>';
+            document.getElementById('srv-pagination').innerHTML = `
+                <button class="btn btn-sm btn-outline-secondary" ${pg.page <= 1 ? 'disabled' : ''} onclick="loadServerHistory(${pg.page - 1})">&laquo;</button>
+                <span class="small text-muted">Trang ${pg.page}/${pg.total_pages}</span>
+                <button class="btn btn-sm btn-outline-secondary" ${pg.page >= pg.total_pages ? 'disabled' : ''} onclick="loadServerHistory(${pg.page + 1})">&raquo;</button>
+            `;
+        } catch (e) {}
+    };
+    window.debounceSrvSearch = () => { clearTimeout(srvSearchTimer); srvSearchTimer = setTimeout(() => loadServerHistory(1), 350); };
+
+    window.openSettingsModal = function() {
+        document.getElementById('set-keep-model').checked = settings.keepLastModel;
+        document.getElementById('set-auto-save').checked = settings.autoSaveNext;
+        document.getElementById('set-torch-default').checked = settings.torchDefault;
+        document.getElementById('set-include-headers').checked = settings.includeHeaders;
+        document.getElementById('set-left-hand').checked = settings.leftHandMode;
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('settingsModal')).show();
+    };
+    window.saveSettings = function() {
+        settings.keepLastModel = document.getElementById('set-keep-model').checked;
+        settings.autoSaveNext = document.getElementById('set-auto-save').checked;
+        settings.torchDefault = document.getElementById('set-torch-default').checked;
+        settings.includeHeaders = document.getElementById('set-include-headers').checked;
+        settings.leftHandMode = document.getElementById('set-left-hand').checked;
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+        document.body.classList.toggle('left-hand-mode', !!settings.leftHandMode);
+    };
+
+    function formatDateTime(v) {
+        if (!v) return '';
+        const d = new Date(v);
+        return `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+    }
+    function esc(s) { const d = document.createElement('div'); d.textContent = String(s ?? ''); return d.innerHTML; }
+    let toastT = null;
+    function showToast(msg, type = 'success') {
+        const el = document.getElementById('bts-toast');
+        el.style.background = { success: '#2e7d32', danger: '#c62828', warning: '#ef6c00', info: '#1565c0' }[type] || '#2e7d32';
+        el.textContent = msg;
+        el.style.display = 'block';
+        clearTimeout(toastT);
+        toastT = setTimeout(() => { el.style.display = 'none'; }, 2200);
+    }
+})();
+</script>
+</body>
+</html>

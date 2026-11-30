@@ -20,7 +20,7 @@ from routers.permissions import can_access
 logger = logging.getLogger("uvicorn.error")
 
 DEFAULT_PAGE_SIZE = 20
-MAX_PAGE_SIZE = 100
+MAX_PAGE_SIZE = 1000
 MAX_SERIAL_LENGTH = 100
 MIN_SERIAL_LENGTH = 1
 MAX_MODEL_NAME_LENGTH = 150

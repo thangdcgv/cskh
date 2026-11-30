@@ -351,7 +351,7 @@ async def find_existing_repair_ticket(
                 logger.info(f"🔗 [MATCH-CODE] Khớp phiếu {res_code.data[0].get('code')}")
                 return res_code.data[0]
 
-        # 3. Khớp theo SĐT (dành cho luồng forward hoặc workflow không rõ)
+        # 3. Khớp theo SĐT (chỉ áp dụng khi có mã NT-... hoặc [FWD], và không cướp phiếu đang sửa)
         if allow_phone_match and phone:
             phone_variants = _expand_phone_variants(phone)
             if phone_variants:
@@ -361,12 +361,17 @@ async def find_existing_repair_ticket(
                     .in_("phone", phone_variants)
                     .not_.in_("status", ["returned", "cancelled"])
                     .order("updated_at", desc=True)
-                    .limit(1)
+                    .limit(5)
                     .execute()
                 )
-                if res_active.data:
-                    logger.info(f"🔗 [MATCH-PHONE-ACTIVE] Khớp phiếu {res_active.data[0].get('code')}")
-                    return res_active.data[0]
+                for row in (res_active.data or []):
+                    st = str(row.get("status") or "").lower()
+                    proc = str(row.get("current_process") or "").lower()
+                    b_jid = str(row.get("base_job_id") or "")
+                    if proc == "repair" and st in {"received", "processing", "repairing"} and not b_jid.startswith("MANUAL-"):
+                        continue
+                    logger.info(f"🔗 [MATCH-PHONE-ACTIVE] Khớp phiếu {row.get('code')}")
+                    return row
 
                 res_closed = (
                     supabase.table("repairs")
@@ -392,6 +397,7 @@ async def find_existing_repair_ticket(
                             supabase.table("repairs")
                             .select("*")
                             .like("phone", f"%{last9}%")
+                            .in_("status", ["returned", "cancelled"])
                             .order("updated_at", desc=True)
                             .limit(1)
                             .execute()
@@ -690,8 +696,6 @@ async def _process_repair_webhook(
     )
 
     mapped_status = validate_status(stage_for_repair, status_map, metatype=metatype, state=state) or "received"
-    if mapped_status == "returned":
-        update_payload["returned_date"] = existing_ticket.get("returned_date") or now_iso
     if state == "failed" or metatype == "failed":
         mapped_status = "cancelled"
 
@@ -723,9 +727,6 @@ async def _process_repair_webhook(
         old_base_job_id = str(existing_ticket.get("base_job_id") or "").strip()
         if old_base_job_id != job_id:
             update_payload["base_job_id"] = job_id
-
-        if mapped_status == "returned":
-            update_payload["returned_date"] = now_iso
 
         if mapped_status == "cancelled":
             update_payload["is_fixed"] = False
@@ -1088,17 +1089,22 @@ async def receive_base_webhook(request: Request, bg_tasks: BackgroundTasks):
                 if tok != job_id and tok not in related_ids:
                     related_ids.append(tok)
 
-        final_code_for_match = extracted_code or scanned_ticket_code
-        extracted_name = parsed_info.get("customer_name", "").strip()
-
         # Chỉ cho phép ghép phụ theo SĐT khi đơn có dấu hiệu chuyển tiếp rõ ràng
         # (có related_ids/gen_prev, mã phiếu gốc, source_job hoặc tag [FWD])
-        has_explicit_forward_link = (
-            bool(related_ids)
-            or bool(scanned_source_job)
-            or bool(final_code_for_match)
-            or "[fwd]" in task_name.lower()
+        # Chỉ nhận mã phiếu sửa định dạng NT-... (tránh nhầm mã hóa đơn HD... từ custom field ma_don)
+        valid_repair_code = next(
+            (
+                c.upper()
+                for c in (extracted_code, scanned_ticket_code)
+                if c and str(c).strip().upper().startswith("NT-")
+            ),
+            None,
         )
+        final_code_for_match = valid_repair_code
+        extracted_name = parsed_info.get("customer_name", "").strip()
+
+        # KHÔNG bật allow_phone_match chỉ vì có related_ids (đơn Đóng hàng -> Giao nhận cũng có gen_prev)
+        has_explicit_forward_link = bool(valid_repair_code) or "[fwd]" in task_name.lower()
 
         existing_ticket = await find_existing_repair_ticket(
             candidate_job_ids=[job_id, *related_ids],

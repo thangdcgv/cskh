@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>{{ page_title|default("Barcode To Sheet · Kho Máy In") }}</title>
+<title>{{ page_title|default("Barcode To Sheet · Nhập Kho Thiết Bị") }}</title>
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -388,7 +388,6 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
     50% { top: 86%; }
     100% { top: 14%; }
 }
-/* Thanh chọn mức Zoom (giải quyết mờ cận cảnh trên iPhone) */
 .fs-zoom-bar {
     pointer-events: auto;
     margin-top: 16px;
@@ -527,7 +526,7 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
                     <thead class="table-light">
                         <tr>
                             <th>Seri / Phiếu</th>
-                            <th>Model</th>
+                            <th>Model / Thiết bị</th>
                             <th class="text-center">Trạng thái</th>
                         </tr>
                     </thead>
@@ -584,10 +583,11 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
             <div class="bts-field-row mb-0">
                 <label class="bts-field-label" for="ws-model-input">model:</label>
                 <div class="bts-input-wrap">
-                    <input type="text" id="ws-model-input" class="bts-input"
-                           placeholder="Enter model" autocomplete="off"
+                    <input type="text" id="ws-model-input" class="bts-input" list="model-suggestions"
+                           placeholder="Nhập tên model / thiết bị" autocomplete="off"
                            onfocus="this.select()"
                            onkeypress="if(event.key==='Enter'){event.preventDefault();saveCurrentRow();}">
+                    <datalist id="model-suggestions"></datalist>
                     <button type="button" class="bts-input-icon-btn text-muted" onclick="document.getElementById('ws-model-input').value='';document.getElementById('ws-model-input').focus();" title="Xóa ô model">
                         <i class="fa-solid fa-xmark"></i>
                     </button>
@@ -655,7 +655,6 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
             <div class="fs-cutout-box" id="fs-target-box">
                 <div class="fs-laser"></div>
             </div>
-            <!-- Nút chỉnh Zoom giúp iPhone đứng xa 25-30cm vẫn bắt nét cực rõ -->
             <div class="fs-zoom-bar">
                 <button type="button" class="fs-zoom-btn" data-zoom="1" onclick="setScannerZoom(1)">1x</button>
                 <button type="button" class="fs-zoom-btn active" data-zoom="1.6" onclick="setScannerZoom(1.6)">1.6x</button>
@@ -782,7 +781,6 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
     let roiCtx = null;
     let srvSearchTimer = null;
 
-    // Nạp trước nhân C++ WASM BarcodeDetector cho iOS ngay khi mở trang
     async function ensureBarcodeDetectorEngine() {
         if ('BarcodeDetector' in window) {
             return { DetectorClass: window.BarcodeDetector, isNative: true };
@@ -836,19 +834,38 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
     };
 
     // ==========================================
-    // TẢI NGẦM DANH MỤC MÁY IN 1 LẦN
+    // TẢI NGẦM DANH MỤC MÁY IN (GỢI Ý MỀM, KHÔNG RÀNG BUỘC)
     // ==========================================
+    function updateModelSuggestionsDatalist() {
+        const dl = document.getElementById('model-suggestions');
+        if (!dl) return;
+        const seen = new Set();
+        const options = [];
+        cachedPrinters.forEach(p => {
+            const label = String(p.model_code || '').trim();
+            if (label && !seen.has(label.toUpperCase())) {
+                seen.add(label.toUpperCase());
+                const brand = p.brand_name ? `${p.brand_name} ` : '';
+                options.push(`<option value="${esc(label)}">${esc(brand + label)}</option>`);
+            }
+        });
+        dl.innerHTML = options.join('');
+    }
+
     async function preloadPrintersInBackground() {
         try {
             const localRaw = localStorage.getItem(PRINTERS_CACHE_KEY);
-            if (localRaw) cachedPrinters = JSON.parse(localRaw);
+            if (localRaw) {
+                cachedPrinters = JSON.parse(localRaw);
+                updateModelSuggestionsDatalist();
+            }
         } catch (e) {}
 
         try {
             let all = [];
             let page = 1;
             let totalPages = 1;
-            while (page <= totalPages && page <= 10) {
+            while (page <= totalPages && page <= 15) {
                 const res = await fetch(`/api/inventory/printers?page=${page}&page_size=100`);
                 if (!res.ok) break;
                 const json = await res.json();
@@ -859,6 +876,7 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
             if (all.length > 0) {
                 cachedPrinters = all;
                 localStorage.setItem(PRINTERS_CACHE_KEY, JSON.stringify(all));
+                updateModelSuggestionsDatalist();
             }
         } catch (e) {}
     }
@@ -870,14 +888,15 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
         const exact = cachedPrinters.find(p => String(p.model_code || '').toUpperCase() === key);
         if (exact) return exact.id;
 
+        const fullExact = cachedPrinters.find(p =>
+            `${p.brand_name || ''} ${p.model_code || ''}`.trim().toUpperCase() === key
+        );
+        if (fullExact) return fullExact.id;
+
         const suffix = cachedPrinters.find(p => String(p.model_code || '').toUpperCase().endsWith(key));
         if (suffix) return suffix.id;
 
-        const partial = cachedPrinters.find(p =>
-            String(p.model_code || '').toUpperCase().includes(key) ||
-            `${p.brand_name || ''} ${p.model_code || ''}`.toUpperCase().includes(key)
-        );
-        return partial ? partial.id : 0;
+        return 0;
     }
 
     // ==========================================
@@ -941,7 +960,7 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
 
         renderSheetsGrid();
         preloadPrintersInBackground();
-        ensureBarcodeDetectorEngine(); // Tải ngầm WASM cho iOS ngay lúc mở trang
+        ensureBarcodeDetectorEngine();
         storedFiles = await getFilesFromIDB();
         renderFilesList();
     });
@@ -1036,7 +1055,7 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
                 const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
                 const items = rows.map(r => {
                     const seri = String(r['seri'] || r['Serial Number'] || r['Serial'] || Object.values(r)[0] || '').trim().toUpperCase();
-                    const model = String(r['model'] || r['Model'] || r['Model Máy In'] || '').trim();
+                    const model = String(r['model'] || r['Model'] || r['Model Máy In'] || r['Thiết bị'] || Object.values(r)[1] || '').trim();
                     const pid = parseInt(r['printer_id'] || r['Printer ID'] || 0, 10) || matchPrinterIdSync(model);
                     return seri ? { serial_number: seri, model_display: model, printer_id: pid, scan_source: 'import', status: 'pending' } : null;
                 }).filter(Boolean);
@@ -1060,7 +1079,7 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
     };
 
     // ==========================================
-    // WORKSPACE: ENTER DATA TO SHEET (LƯU 0MS)
+    // WORKSPACE: ENTER DATA TO SHEET (NHẬP TỰ DO MỌI MODEL)
     // ==========================================
     function getActiveSheet() { return sheets.find(s => s.id === activeSheetId); }
 
@@ -1118,7 +1137,7 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
         }
         if (!modelRaw) {
             Beep.err();
-            showToast('Vui lòng nhập model máy!', 'warning');
+            showToast('Vui lòng nhập tên model / thiết bị!', 'warning');
             modelInput.focus();
             return;
         }
@@ -1259,7 +1278,6 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
             } catch (e) {}
         }
 
-        // Nếu Safari iOS không hỗ trợ hardware zoom qua constraints, phóng đại video & vùng cắt ROI
         video.style.transform = hardwareZoomed ? 'scale(1)' : `scale(${zoomVal})`;
     };
 
@@ -1289,7 +1307,6 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
                 video.srcObject = mediaStream;
                 await video.play();
 
-                // Áp dụng mức zoom mặc định (1.6x trên iOS để đứng xa 25-30cm vẫn rõ nét)
                 await setScannerZoom(currentZoom);
 
                 if (settings.torchDefault) {
@@ -1307,7 +1324,6 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
             }
         }
 
-        // Dự phòng cuối cùng nếu mất mạng không tải được WASM
         video.classList.add('d-none');
         fallbackDiv.classList.remove('d-none');
         html5QrFallback = new Html5Qrcode('fs-html5qr-fallback', {
@@ -1355,7 +1371,6 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
                     const vw = video.videoWidth;
                     const vh = video.videoHeight;
 
-                    // Trên iOS (WASM): cắt riêng dải khung trắng ở giữa (68% rộng x 28% cao) để tăng tốc 5 lần
                     let sourceTarget = video;
                     if (!isNative) {
                         const cropW = Math.floor(vw * 0.68);
@@ -1459,7 +1474,7 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
     };
 
     // ==========================================
-    // ĐỒNG BỘ LÊN SUPABASE
+    // ĐỒNG BỘ LÊN SUPABASE (LƯU TOÀN BỘ THIẾT BỊ KHÔNG RÀNG BUỘC)
     // ==========================================
     window.syncCurrentSheet = async function() {
         const sh = getActiveSheet();
@@ -1467,6 +1482,7 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
         const pending = sh.items.filter(i => i.status !== 'saved');
         if (pending.length === 0) return showToast('Tất cả dòng đã đồng bộ lên DB!', 'info');
 
+        // Thử gắn kèm printer_id nếu khớp danh mục máy in, không khớp vẫn gửi model_name lưu tự do
         await preloadPrintersInBackground();
         pending.forEach(item => {
             if (!item.printer_id) {
@@ -1474,12 +1490,6 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
             }
         });
         saveSheets();
-
-        const missing = pending.filter(i => !i.printer_id);
-        if (missing.length > 0) {
-            const unknownModels = [...new Set(missing.map(m => m.model_display))].join(', ');
-            return showToast(`Model chưa có trong danh mục DB: ${unknownModels}`, 'warning');
-        }
 
         const btn = document.getElementById('ws-cloud-sync-btn');
         btn.disabled = true;
@@ -1493,7 +1503,8 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
                     batch_code: sh.name.slice(0, 50),
                     items: pending.map(i => ({
                         serial_number: i.serial_number,
-                        printer_id: i.printer_id,
+                        model_name: i.model_display || null,
+                        printer_id: i.printer_id > 0 ? i.printer_id : null,
                         scan_source: i.scan_source || 'scanner'
                     }))
                 })
@@ -1512,7 +1523,7 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
             const sum = data.summary || {};
             if (!sum.duplicate && !sum.error) {
                 Beep.ok();
-                showToast(`Đã lưu ${sum.saved} mã lên Supabase!`, 'success');
+                showToast(`Đã lưu ${sum.saved} thiết bị lên Supabase!`, 'success');
             } else {
                 Beep.err();
                 showToast(`Lưu: ${sum.saved} | Trùng DB: ${sum.duplicate} | Lỗi: ${sum.error}`, 'warning');
@@ -1544,7 +1555,7 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
             'model': item.model_display
         }));
         const ws = XLSX.utils.json_to_sheet(rows, { skipHeader: !settings.includeHeaders });
-        ws['!cols'] = [{ wch: 8 }, { wch: 24 }, { wch: 20 }];
+        ws['!cols'] = [{ wch: 8 }, { wch: 24 }, { wch: 24 }];
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
 
@@ -1639,7 +1650,7 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
                         <div class="serial-cell">${esc(r.serial_number)}</div>
                         <div class="small text-success">${esc(r.batch_code || '')}</div>
                     </td>
-                    <td class="small">${esc((r.list_printer || {}).model_code || '')}</td>
+                    <td class="small">${esc(r.model_name || (r.list_printer || {}).model_code || '')}</td>
                     <td class="text-center"><span class="badge bg-light text-dark border">${esc(r.status)}</span></td>
                 </tr>
             `).join('') : '<tr><td colspan="3" class="text-center py-3 text-muted">Không có dữ liệu</td></tr>';

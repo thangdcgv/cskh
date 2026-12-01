@@ -1,7 +1,7 @@
+import base64
 import logging
 import os
 import re
-import base64
 import uuid
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -61,7 +61,7 @@ def _normalize_role(raw_role: Any) -> str:
 
 
 def normalize_phone(raw_phone: Optional[str]) -> str:
-    """Chuẩn hóa SĐT Việt Nam về dạng 0xxxxxxxxx."""
+    """Chuẩn hóa SĐT Việt Nam về dạng 0xxxxxxxxx (bỏ khoảng trắng, dấu chấm, gạch ngang, +84/84)."""
     if not raw_phone:
         return ""
     cleaned = re.sub(r"[\s\.\-\(\)]", "", str(raw_phone).strip())
@@ -70,6 +70,7 @@ def normalize_phone(raw_phone: Optional[str]) -> str:
     elif cleaned.startswith("84") and len(cleaned) >= 10:
         cleaned = "0" + cleaned[2:]
     return cleaned
+
 
 def decode_password_payload(payload: Optional[str], nonce: Optional[str]) -> str:
     """Giải mã mật khẩu đã được mã hóa động từ form đăng nhập."""
@@ -86,8 +87,13 @@ def decode_password_payload(payload: Optional[str], nonce: Optional[str]) -> str
     except Exception:
         return ""
 
+
 async def resolve_login_email(identifier: str) -> str:
-    """Phân giải SĐT hoặc Email thành Email định danh Supabase Auth."""
+    """
+    Phân giải SĐT hoặc Email thành Email định danh Supabase Auth:
+    - Nếu chứa '@': trả về email đã chuẩn hóa chữ thường.
+    - Nếu là SĐT: tra cứu trong bảng quan_tri_vien.
+    """
     ident = str(identifier or "").strip()
     if not ident:
         raise AccountLookupError("Vui lòng nhập Số điện thoại hoặc Email.")
@@ -106,7 +112,6 @@ async def resolve_login_email(identifier: str) -> str:
     db_client = supabase_admin or supabase
 
     def _query_by_phone():
-        # Chỉ select các cột tồn tại trong quan_tri_vien (không select is_active)
         res = (
             db_client.table("quan_tri_vien")
             .select("email, ho_ten, so_dien_thoai")
@@ -117,7 +122,6 @@ async def resolve_login_email(identifier: str) -> str:
         if rows:
             return rows
 
-        # Dự phòng: tìm các bản ghi có 7 số cuối trùng khớp (trường hợp DB lưu có dấu cách/chấm)
         fallback = (
             db_client.table("quan_tri_vien")
             .select("email, ho_ten, so_dien_thoai")
@@ -323,11 +327,15 @@ async def login(
         return render_template(
             request,
             "login.html",
-            {"error": "Vui lòng nhập đầy đủ số điện thoại/email và mật khẩu.", "identifier": raw_input, "email": raw_input},
+            {
+                "error": "Vui lòng nhập đầy đủ số điện thoại/email và mật khẩu.",
+                "identifier": raw_input,
+                "email": raw_input,
+            },
             status_code=400,
         )
 
-    # BƯỚC 0: Phân giải SĐT -> Email liên kết
+    # BƯỚC 0: Phân giải SĐT -> Email liên kết (hoặc giữ nguyên Email)
     try:
         login_email = await resolve_login_email(raw_input)
     except AccountLookupError as ae:
@@ -343,11 +351,15 @@ async def login(
         return render_template(
             request,
             "login.html",
-            {"error": "Hệ thống tạm thời gián đoạn, vui lòng thử lại sau.", "identifier": raw_input, "email": raw_input},
+            {
+                "error": "Hệ thống tạm thời gián đoạn, vui lòng thử lại sau.",
+                "identifier": raw_input,
+                "email": raw_input,
+            },
             status_code=503,
         )
 
-    # BƯỚC 1: Xác thực Supabase qua client độc lập (dùng actual_password)
+    # BƯỚC 1: Xác thực Supabase qua client độc lập
     auth_client = _create_isolated_auth_client()
     try:
         auth_res = await run_in_threadpool(
@@ -355,29 +367,27 @@ async def login(
             {"email": login_email, "password": actual_password},
         )
     except Exception as e:
-        # ... giữ nguyên phần xử lý lỗi BƯỚC 1, BƯỚC 2, BƯỚC 3 như cũ ...
-
-    # BƯỚC 1: Xác thực Supabase qua client độc lập
-    auth_client = _create_isolated_auth_client()
-    try:
-        auth_res = await run_in_threadpool(
-            auth_client.auth.sign_in_with_password,
-            {"email": login_email, "password": password},
-        )
-    except Exception as e:
         if _is_auth_error(e):
             logger.info(f"LOGIN FAILED (sai thông tin) '{raw_input}' ({login_email}): {e}")
             return render_template(
                 request,
                 "login.html",
-                {"error": "Số điện thoại/Email hoặc mật khẩu không chính xác.", "identifier": raw_input, "email": raw_input},
+                {
+                    "error": "Số điện thoại/Email hoặc mật khẩu không chính xác.",
+                    "identifier": raw_input,
+                    "email": raw_input,
+                },
                 status_code=401,
             )
         logger.error(f"LOGIN SYSTEM ERROR (Supabase auth): {e}", exc_info=True)
         return render_template(
             request,
             "login.html",
-            {"error": "Hệ thống tạm thời gián đoạn, vui lòng thử lại sau.", "identifier": raw_input, "email": raw_input},
+            {
+                "error": "Hệ thống tạm thời gián đoạn, vui lòng thử lại sau.",
+                "identifier": raw_input,
+                "email": raw_input,
+            },
             status_code=503,
         )
 
@@ -385,7 +395,11 @@ async def login(
         return render_template(
             request,
             "login.html",
-            {"error": "Số điện thoại/Email hoặc mật khẩu không chính xác.", "identifier": raw_input, "email": raw_input},
+            {
+                "error": "Số điện thoại/Email hoặc mật khẩu không chính xác.",
+                "identifier": raw_input,
+                "email": raw_input,
+            },
             status_code=401,
         )
 
@@ -411,13 +425,6 @@ async def login(
 
         if profile_res and profile_res.data:
             info = profile_res.data[0]
-            if info.get("is_active") is False:
-                return render_template(
-                    request,
-                    "login.html",
-                    {"error": "Tài khoản của bạn đã bị tạm khóa.", "identifier": raw_input, "email": raw_input},
-                    status_code=403,
-                )
             username = info.get("username") or username
             ho_ten = info.get("ho_ten") or info.get("name") or ho_ten
             role = _normalize_role(info.get("role", "user"))
@@ -459,7 +466,11 @@ async def login(
         return render_template(
             request,
             "login.html",
-            {"error": "Hệ thống tạm thời gián đoạn, vui lòng thử lại sau.", "identifier": raw_input, "email": raw_input},
+            {
+                "error": "Hệ thống tạm thời gián đoạn, vui lòng thử lại sau.",
+                "identifier": raw_input,
+                "email": raw_input,
+            },
             status_code=503,
         )
 
@@ -647,7 +658,6 @@ async def update_password_submit(
             target_uid,
             {"password": new_password},
         )
-        # Thu hồi toàn bộ phiên cũ trên app sau khi đặt lại mật khẩu
         await run_in_threadpool(
             lambda: supabase_admin.table("user_sessions")
             .delete()

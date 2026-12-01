@@ -200,14 +200,14 @@ button[type="submit"]:disabled {
     {% endif %}
 
     <div class="form-group">
-      <label for="identifier">Số điện thoại hoặc Email</label>
+      <label for="identifier">Tài khoản</label>
       <input 
         type="text" 
         id="identifier" 
         name="identifier" 
         value="{{ identifier or email or '' }}"
         required 
-        placeholder="Nhập SĐT (VD: 0909123456) hoặc Email"
+        placeholder="Nhập SĐT hoặc Email"
         inputmode="text"
         autocapitalize="none"
         autocorrect="off"

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>Đăng nhập - Máy In Đại Thành</title>
+<title>Đăng nhập - Máy In Đại Thành Center Hub</title>
 
 <!-- Favicon -->
 <link rel="icon" type="image/png" href="/static/icons/favicon.png">
@@ -199,15 +199,19 @@ button[type="submit"]:disabled {
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% endif %}
 
+    <!-- Trường ẩn chứa mật khẩu đã mã hóa động (không lộ plaintext trên F12) -->
+    <input type="hidden" id="pwdPayload" name="pwd_payload">
+    <input type="hidden" id="pwdNonce" name="nonce">
+
     <div class="form-group">
-      <label for="identifier">Tài khoản</label>
+      <label for="identifier">Số điện thoại hoặc Email</label>
       <input 
         type="text" 
         id="identifier" 
         name="identifier" 
         value="{{ identifier or email or '' }}"
         required 
-        placeholder="Nhập SĐT hoặc Email"
+        placeholder="Nhập SĐT (VD: 0909123456) hoặc Email"
         inputmode="text"
         autocapitalize="none"
         autocorrect="off"
@@ -218,10 +222,10 @@ button[type="submit"]:disabled {
     <div class="form-group">
       <label for="password">Mật khẩu</label>
       <div class="password-wrapper">
+        <!-- Bỏ thuộc tính name="password" để trình duyệt không gửi mật khẩu thô trong Form Data -->
         <input 
           type="password" 
           id="password" 
-          name="password" 
           required 
           placeholder="••••••••"
           autocomplete="current-password">
@@ -247,13 +251,14 @@ button[type="submit"]:disabled {
 document.addEventListener('DOMContentLoaded', function() {
   const identInput = document.getElementById('identifier');
   const pwdInput = document.getElementById('password');
+  const pwdPayloadInput = document.getElementById('pwdPayload');
+  const pwdNonceInput = document.getElementById('pwdNonce');
   const togglePwdBtn = document.getElementById('togglePwdBtn');
   const loginForm = document.getElementById('loginForm');
   const submitBtn = document.getElementById('submitBtn');
   const btnText = document.getElementById('btnText');
   let isSubmitting = false;
 
-  // Bật/Tắt hiển thị mật khẩu
   if (togglePwdBtn && pwdInput) {
     togglePwdBtn.addEventListener('click', function() {
       const isPwd = pwdInput.type === 'password';
@@ -262,35 +267,54 @@ document.addEventListener('DOMContentLoaded', function() {
     });
   }
 
-  // Chuẩn hóa tài khoản nhập vào: giữ nguyên SĐT, chỉ nối @gmail.com nếu là tên tài khoản chữ cái
   function normalizeIdentifier() {
     const val = identInput.value.trim();
     if (!val || val.includes('@')) {
       identInput.value = val.toLowerCase();
       return;
     }
-
-    const isPhonePattern = /^\+?[\d\s.\-()]+$/.test(val);
-    if (isPhonePattern) {
+    if (/^\+?[\d\s.\-()]+$/.test(val)) {
       identInput.value = val;
       return;
     }
-
     identInput.value = val.toLowerCase() + '@gmail.com';
+  }
+
+  function encodePasswordPayload(rawPwd) {
+    const encoder = new TextEncoder();
+    const pwdBytes = encoder.encode(rawPwd);
+    const randBytes = new Uint8Array(12);
+    window.crypto.getRandomValues(randBytes);
+    const nonce = Array.from(randBytes).map(b => b.toString(16).padStart(2, '0')).join('');
+    const keyBytes = encoder.encode(nonce);
+
+    const out = new Uint8Array(pwdBytes.length);
+    for (let i = 0; i < pwdBytes.length; i++) {
+      out[i] = pwdBytes[i] ^ keyBytes[i % keyBytes.length];
+    }
+
+    let binary = '';
+    for (let i = 0; i < out.length; i++) {
+      binary += String.fromCharCode(out[i]);
+    }
+    return { payload: btoa(binary), nonce: nonce };
   }
 
   identInput.addEventListener('blur', normalizeIdentifier);
 
-  // Ngăn gửi nhiều lần + hiển thị trạng thái loading
   loginForm.addEventListener('submit', function(e) {
     if (isSubmitting) {
       e.preventDefault();
       return;
     }
-    
+
     normalizeIdentifier();
+
+    const encoded = encodePasswordPayload(pwdInput.value);
+    pwdPayloadInput.value = encoded.payload;
+    pwdNonceInput.value = encoded.nonce;
+
     isSubmitting = true;
-    
     submitBtn.disabled = true;
     btnText.innerHTML = '<span class="spinner"></span> Đang xác thực...';
   });

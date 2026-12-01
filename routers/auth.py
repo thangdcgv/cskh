@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import uuid
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -46,11 +47,76 @@ class DatabaseConnectionError(Exception):
     pass
 
 
+class AccountLookupError(Exception):
+    """Lỗi nghiệp vụ khi tra cứu tài khoản qua SĐT/Email."""
+    pass
+
+
 # =========================================================
 # HELPERS
 # =========================================================
 def _normalize_role(raw_role: Any) -> str:
     return str(raw_role or "user").strip().lower().replace("_", " ")
+
+
+def normalize_phone(raw_phone: Optional[str]) -> str:
+    """Chuẩn hóa SĐT Việt Nam về dạng 0xxxxxxxxx (bỏ khoảng trắng, dấu chấm, gạch ngang, +84/84)."""
+    if not raw_phone:
+        return ""
+    cleaned = re.sub(r"[\s\.\-\(\)]", "", str(raw_phone).strip())
+    if cleaned.startswith("+84"):
+        cleaned = "0" + cleaned[3:]
+    elif cleaned.startswith("84") and len(cleaned) >= 10:
+        cleaned = "0" + cleaned[2:]
+    return cleaned
+
+
+async def resolve_login_email(identifier: str) -> str:
+    """
+    Phân giải thông tin đăng nhập (SĐT hoặc Email) thành Email liên kết với Supabase Auth:
+    - Nếu chứa '@': trả về email đã chuẩn hóa chữ thường.
+    - Nếu là SĐT: tra cứu trong bảng quan_tri_vien.
+    """
+    ident = str(identifier or "").strip()
+    if not ident:
+        raise AccountLookupError("Vui lòng nhập Số điện thoại hoặc Email.")
+
+    if "@" in ident:
+        return ident.lower()
+
+    phone_clean = normalize_phone(ident)
+    if not phone_clean.isdigit() or not (9 <= len(phone_clean) <= 11):
+        raise AccountLookupError("Số điện thoại không hợp lệ.")
+
+    phone_candidates = [phone_clean]
+    if phone_clean.startswith("0"):
+        phone_candidates.append("+84" + phone_clean[1:])
+
+    def _query_by_phone():
+        return (
+            supabase_admin.table("quan_tri_vien")
+            .select("email, ho_ten, so_dien_thoai, is_active")
+            .in_("so_dien_thoai", phone_candidates)
+            .execute()
+        )
+
+    res = await run_in_threadpool(_query_by_phone)
+    records = res.data if res and res.data else []
+
+    if not records:
+        raise AccountLookupError("Số điện thoại chưa được liên kết với tài khoản nào.")
+    if len(records) > 1:
+        raise AccountLookupError("Số điện thoại đang trùng trên nhiều tài khoản. Vui lòng liên hệ Quản trị viên.")
+
+    account = records[0]
+    if account.get("is_active") is False:
+        raise AccountLookupError("Tài khoản của bạn đã bị tạm khóa.")
+
+    linked_email = str(account.get("email") or "").strip().lower()
+    if not linked_email:
+        raise AccountLookupError("Tài khoản này chưa có email định danh để xác thực.")
+
+    return linked_email
 
 
 def _create_isolated_auth_client():
@@ -113,10 +179,12 @@ def extract_user_from_session(request: Request) -> Optional[Dict[str, Any]]:
         dept = "ALL"
 
     ho_ten = request.session.get("ho_ten", "Quản trị viên")
+    user_email = request.session.get("user_email", "")
     return {
         "auth_id": str(user_id),
         "id": str(user_id),
-        "email": request.session.get("user_email", ""),
+        "email": user_email,
+        "user_email": user_email,
         "username": request.session.get("username", ""),
         "ho_ten": ho_ten,
         "name": ho_ten,
@@ -173,6 +241,7 @@ def _is_auth_error(e: Exception) -> bool:
     auth_keywords = [
         "invalid login",
         "invalid credentials",
+        "invalid_credentials",
         "email not confirmed",
         "user not found",
         "invalid password",
@@ -184,7 +253,7 @@ def _is_auth_error(e: Exception) -> bool:
 
 
 # =========================================================
-# 1. ĐĂNG NHẬP
+# 1. ĐĂNG NHẬP (HỖ TRỢ SỐ ĐIỆN THOẠI HOẶC EMAIL)
 # =========================================================
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
@@ -196,7 +265,6 @@ async def login_page(request: Request):
                 return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
         except DatabaseConnectionError:
             pass
-        # Session trong cookie đã hết hạn hoặc bị đá khỏi DB -> xóa sạch để tránh lặp redirect
         request.session.clear()
 
     error = request.query_params.get("error")
@@ -207,18 +275,45 @@ async def login_page(request: Request):
         "db_error": "Hệ thống tạm thời gián đoạn, vui lòng đăng nhập lại.",
         "server_error": "Có lỗi xảy ra, vui lòng thử lại.",
     }.get(error)
-    return render_template(request, "login.html", {"error": error_msg})
+    return render_template(request, "login.html", {"error": error_msg, "identifier": "", "email": ""})
 
 
 @router.post("/login")
-async def login(request: Request, email: str = Form(...), password: str = Form(...)):
-    email_or_user = email.strip()
-    if not email_or_user or not password:
+async def login(
+    request: Request,
+    identifier: Optional[str] = Form(None),
+    email: Optional[str] = Form(None),
+    password: str = Form(...),
+):
+    raw_input = (identifier or email or "").strip()
+    if not raw_input or not password:
         return render_template(
-            request, "login.html", {"error": "Vui lòng nhập đầy đủ thông tin."}, status_code=400
+            request,
+            "login.html",
+            {"error": "Vui lòng nhập đầy đủ số điện thoại/email và mật khẩu.", "identifier": raw_input, "email": raw_input},
+            status_code=400,
         )
 
-    login_email = email_or_user if "@" in email_or_user else f"{email_or_user}@gmail.com"
+    # BƯỚC 0: Phân giải SĐT -> Email liên kết (hoặc giữ nguyên Email)
+    try:
+        login_email = await resolve_login_email(raw_input)
+    except AccountLookupError as ae:
+        logger.info(f"LOGIN LOOKUP FAILED '{raw_input}': {ae}")
+        status_err = 403 if "tạm khóa" in str(ae).lower() else 401
+        return render_template(
+            request,
+            "login.html",
+            {"error": str(ae), "identifier": raw_input, "email": raw_input},
+            status_code=status_err,
+        )
+    except Exception as e:
+        logger.error(f"LOGIN LOOKUP SYSTEM ERROR: {e}", exc_info=True)
+        return render_template(
+            request,
+            "login.html",
+            {"error": "Hệ thống tạm thời gián đoạn, vui lòng thử lại sau.", "identifier": raw_input, "email": raw_input},
+            status_code=503,
+        )
 
     # BƯỚC 1: Xác thực Supabase qua client độc lập
     auth_client = _create_isolated_auth_client()
@@ -229,18 +324,18 @@ async def login(request: Request, email: str = Form(...), password: str = Form(.
         )
     except Exception as e:
         if _is_auth_error(e):
-            logger.info(f"LOGIN FAILED (sai thông tin) '{email_or_user}': {e}")
+            logger.info(f"LOGIN FAILED (sai thông tin) '{raw_input}' ({login_email}): {e}")
             return render_template(
                 request,
                 "login.html",
-                {"error": "Tài khoản hoặc mật khẩu không chính xác."},
+                {"error": "Số điện thoại/Email hoặc mật khẩu không chính xác.", "identifier": raw_input, "email": raw_input},
                 status_code=401,
             )
         logger.error(f"LOGIN SYSTEM ERROR (Supabase auth): {e}", exc_info=True)
         return render_template(
             request,
             "login.html",
-            {"error": "Hệ thống tạm thời gián đoạn, vui lòng thử lại sau."},
+            {"error": "Hệ thống tạm thời gián đoạn, vui lòng thử lại sau.", "identifier": raw_input, "email": raw_input},
             status_code=503,
         )
 
@@ -248,7 +343,7 @@ async def login(request: Request, email: str = Form(...), password: str = Form(.
         return render_template(
             request,
             "login.html",
-            {"error": "Tài khoản hoặc mật khẩu không chính xác."},
+            {"error": "Số điện thoại/Email hoặc mật khẩu không chính xác.", "identifier": raw_input, "email": raw_input},
             status_code=401,
         )
 
@@ -267,17 +362,18 @@ async def login(request: Request, email: str = Form(...), password: str = Form(.
 
         profile_res = await run_in_threadpool(_fetch_profile)
 
-        username = email_or_user.split("@")[0]
+        username = login_email.split("@")[0]
         ho_ten = "Quản trị viên"
         role = "user"
-        department = ""
+        department = "KTSC"
+
         if profile_res and profile_res.data:
             info = profile_res.data[0]
             if info.get("is_active") is False:
                 return render_template(
                     request,
                     "login.html",
-                    {"error": "Tài khoản của bạn đã bị tạm khóa."},
+                    {"error": "Tài khoản của bạn đã bị tạm khóa.", "identifier": raw_input, "email": raw_input},
                     status_code=403,
                 )
             username = info.get("username") or username
@@ -286,17 +382,7 @@ async def login(request: Request, email: str = Form(...), password: str = Form(.
             department = (
                 "ALL"
                 if role in SUPER_ADMIN_ROLES
-                else str(info.get("department") or "").strip().upper()
-            )
-        if profile_res and profile_res.data:
-            info = profile_res.data[0]
-            username = info.get("username") or username
-            ho_ten = info.get("ho_ten") or info.get("name") or ho_ten
-            role = _normalize_role(info.get("role", "user"))
-            department = (
-                "ALL"
-                if role in SUPER_ADMIN_ROLES
-                else str(info.get("department") or "KTSC").strip()
+                else str(info.get("department") or "KTSC").strip().upper()
             )
 
         xff = request.headers.get("x-forwarded-for")
@@ -331,7 +417,7 @@ async def login(request: Request, email: str = Form(...), password: str = Form(.
         return render_template(
             request,
             "login.html",
-            {"error": "Hệ thống tạm thời gián đoạn, vui lòng thử lại sau."},
+            {"error": "Hệ thống tạm thời gián đoạn, vui lòng thử lại sau.", "identifier": raw_input, "email": raw_input},
             status_code=503,
         )
 
@@ -441,11 +527,23 @@ async def forgot_password_page(request: Request):
 
 
 @router.post("/forgot-password")
-async def forgot_password_submit(request: Request, email: str = Form(...)):
-    email_clean = email.strip().lower()
-    msg = "Nếu email tồn tại, hướng dẫn khôi phục đã được gửi."
+async def forgot_password_submit(
+    request: Request,
+    email: Optional[str] = Form(None),
+    identifier: Optional[str] = Form(None),
+):
+    raw_input = (identifier or email or "").strip()
+    if not raw_input:
+        return render_template(
+            request,
+            "forgot_password.html",
+            {"message": None, "error": "Vui lòng nhập email hoặc số điện thoại."},
+            status_code=400,
+        )
+    msg = "Nếu tài khoản tồn tại, hướng dẫn khôi phục đã được gửi về email liên kết."
     auth_client = _create_isolated_auth_client()
     try:
+        email_clean = await resolve_login_email(raw_input)
         base_url = str(request.base_url).rstrip("/")
         await run_in_threadpool(
             auth_client.auth.reset_password_for_email,

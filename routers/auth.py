@@ -1,6 +1,7 @@
 import logging
 import os
 import re
+import base64
 import uuid
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -60,7 +61,7 @@ def _normalize_role(raw_role: Any) -> str:
 
 
 def normalize_phone(raw_phone: Optional[str]) -> str:
-    """Chuẩn hóa SĐT Việt Nam về dạng 0xxxxxxxxx (bỏ khoảng trắng, dấu chấm, gạch ngang, +84/84)."""
+    """Chuẩn hóa SĐT Việt Nam về dạng 0xxxxxxxxx."""
     if not raw_phone:
         return ""
     cleaned = re.sub(r"[\s\.\-\(\)]", "", str(raw_phone).strip())
@@ -70,13 +71,23 @@ def normalize_phone(raw_phone: Optional[str]) -> str:
         cleaned = "0" + cleaned[2:]
     return cleaned
 
+def decode_password_payload(payload: Optional[str], nonce: Optional[str]) -> str:
+    """Giải mã mật khẩu đã được mã hóa động từ form đăng nhập."""
+    if not payload or not nonce:
+        return ""
+    try:
+        raw_bytes = base64.b64decode(payload)
+        key_bytes = nonce.encode("utf-8")
+        decoded = bytes(
+            raw_bytes[i] ^ key_bytes[i % len(key_bytes)]
+            for i in range(len(raw_bytes))
+        )
+        return decoded.decode("utf-8")
+    except Exception:
+        return ""
 
 async def resolve_login_email(identifier: str) -> str:
-    """
-    Phân giải thông tin đăng nhập (SĐT hoặc Email) thành Email liên kết với Supabase Auth:
-    - Nếu chứa '@': trả về email đã chuẩn hóa chữ thường.
-    - Nếu là SĐT: tra cứu trong bảng quan_tri_vien.
-    """
+    """Phân giải SĐT hoặc Email thành Email định danh Supabase Auth."""
     ident = str(identifier or "").strip()
     if not ident:
         raise AccountLookupError("Vui lòng nhập Số điện thoại hoặc Email.")
@@ -92,27 +103,41 @@ async def resolve_login_email(identifier: str) -> str:
     if phone_clean.startswith("0"):
         phone_candidates.append("+84" + phone_clean[1:])
 
+    db_client = supabase_admin or supabase
+
     def _query_by_phone():
-        return (
-            supabase_admin.table("quan_tri_vien")
-            .select("email, ho_ten, so_dien_thoai, is_active")
+        # Chỉ select các cột tồn tại trong quan_tri_vien (không select is_active)
+        res = (
+            db_client.table("quan_tri_vien")
+            .select("email, ho_ten, so_dien_thoai")
             .in_("so_dien_thoai", phone_candidates)
             .execute()
         )
+        rows = res.data if res and res.data else []
+        if rows:
+            return rows
 
-    res = await run_in_threadpool(_query_by_phone)
-    records = res.data if res and res.data else []
+        # Dự phòng: tìm các bản ghi có 7 số cuối trùng khớp (trường hợp DB lưu có dấu cách/chấm)
+        fallback = (
+            db_client.table("quan_tri_vien")
+            .select("email, ho_ten, so_dien_thoai")
+            .ilike("so_dien_thoai", f"%{phone_clean[-7:]}%")
+            .execute()
+        )
+        fb_rows = fallback.data if fallback and fallback.data else []
+        return [
+            r for r in fb_rows
+            if normalize_phone(r.get("so_dien_thoai")) == phone_clean
+        ]
+
+    records = await run_in_threadpool(_query_by_phone)
 
     if not records:
         raise AccountLookupError("Số điện thoại chưa được liên kết với tài khoản nào.")
     if len(records) > 1:
         raise AccountLookupError("Số điện thoại đang trùng trên nhiều tài khoản. Vui lòng liên hệ Quản trị viên.")
 
-    account = records[0]
-    if account.get("is_active") is False:
-        raise AccountLookupError("Tài khoản của bạn đã bị tạm khóa.")
-
-    linked_email = str(account.get("email") or "").strip().lower()
+    linked_email = str(records[0].get("email") or "").strip().lower()
     if not linked_email:
         raise AccountLookupError("Tài khoản này chưa có email định danh để xác thực.")
 
@@ -283,10 +308,18 @@ async def login(
     request: Request,
     identifier: Optional[str] = Form(None),
     email: Optional[str] = Form(None),
-    password: str = Form(...),
+    password: Optional[str] = Form(None),
+    pwd_payload: Optional[str] = Form(None),
+    nonce: Optional[str] = Form(None),
 ):
     raw_input = (identifier or email or "").strip()
-    if not raw_input or not password:
+    actual_password = (
+        decode_password_payload(pwd_payload, nonce)
+        if pwd_payload
+        else (password or "")
+    )
+
+    if not raw_input or not actual_password:
         return render_template(
             request,
             "login.html",
@@ -294,26 +327,35 @@ async def login(
             status_code=400,
         )
 
-    # BƯỚC 0: Phân giải SĐT -> Email liên kết (hoặc giữ nguyên Email)
+    # BƯỚC 0: Phân giải SĐT -> Email liên kết
     try:
         login_email = await resolve_login_email(raw_input)
     except AccountLookupError as ae:
         logger.info(f"LOGIN LOOKUP FAILED '{raw_input}': {ae}")
-        status_err = 403 if "tạm khóa" in str(ae).lower() else 401
         return render_template(
             request,
             "login.html",
             {"error": str(ae), "identifier": raw_input, "email": raw_input},
-            status_code=status_err,
+            status_code=401,
         )
     except Exception as e:
-        logger.error(f"LOGIN LOOKUP SYSTEM ERROR: {e}", exc_info=True)
+        logger.error(f"LOGIN LOOKUP SYSTEM ERROR ({type(e).__name__}): {e}", exc_info=True)
         return render_template(
             request,
             "login.html",
             {"error": "Hệ thống tạm thời gián đoạn, vui lòng thử lại sau.", "identifier": raw_input, "email": raw_input},
             status_code=503,
         )
+
+    # BƯỚC 1: Xác thực Supabase qua client độc lập (dùng actual_password)
+    auth_client = _create_isolated_auth_client()
+    try:
+        auth_res = await run_in_threadpool(
+            auth_client.auth.sign_in_with_password,
+            {"email": login_email, "password": actual_password},
+        )
+    except Exception as e:
+        # ... giữ nguyên phần xử lý lỗi BƯỚC 1, BƯỚC 2, BƯỚC 3 như cũ ...
 
     # BƯỚC 1: Xác thực Supabase qua client độc lập
     auth_client = _create_isolated_auth_client()

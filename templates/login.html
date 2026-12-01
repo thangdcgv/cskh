@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>Đăng nhập - Máy In Đại Thành Center Hub</title>
+<title>Đăng nhập - Máy In Đại Thành</title>
 
 <!-- Favicon -->
 <link rel="icon" type="image/png" href="/static/icons/favicon.png">
@@ -195,19 +195,23 @@ button[type="submit"]:disabled {
   {% endif %}
 
   <form id="loginForm" action="/login" method="POST">
-    <!-- Kiểm tra an toàn trước khi render CSRF token -->
     {% if csrf_token %}
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% endif %}
 
     <div class="form-group">
-      <label for="email">Tài khoản / Email</label>
+      <label for="identifier">Số điện thoại hoặc Email</label>
       <input 
         type="text" 
-        id="email" 
-        name="email" 
+        id="identifier" 
+        name="identifier" 
+        value="{{ identifier or email or '' }}"
         required 
-        placeholder="VD:  username@gmail.com"
+        placeholder="Nhập SĐT (VD: 0909123456) hoặc Email"
+        inputmode="text"
+        autocapitalize="none"
+        autocorrect="off"
+        spellcheck="false"
         autocomplete="username">
     </div>
 
@@ -241,7 +245,7 @@ button[type="submit"]:disabled {
 
 <script>
 document.addEventListener('DOMContentLoaded', function() {
-  const emailInput = document.getElementById('email');
+  const identInput = document.getElementById('identifier');
   const pwdInput = document.getElementById('password');
   const togglePwdBtn = document.getElementById('togglePwdBtn');
   const loginForm = document.getElementById('loginForm');
@@ -258,15 +262,24 @@ document.addEventListener('DOMContentLoaded', function() {
     });
   }
 
-  // Tự động thêm @gmail.com nếu không có tên miền
-  function appendDefaultDomain() {
-    const val = emailInput.value.trim();
-    if (val && !val.includes('@')) {
-      emailInput.value = val + '@gmail.com';
+  // Chuẩn hóa tài khoản nhập vào: giữ nguyên SĐT, chỉ nối @gmail.com nếu là tên tài khoản chữ cái
+  function normalizeIdentifier() {
+    const val = identInput.value.trim();
+    if (!val || val.includes('@')) {
+      identInput.value = val.toLowerCase();
+      return;
     }
+
+    const isPhonePattern = /^\+?[\d\s.\-()]+$/.test(val);
+    if (isPhonePattern) {
+      identInput.value = val;
+      return;
+    }
+
+    identInput.value = val.toLowerCase() + '@gmail.com';
   }
 
-  emailInput.addEventListener('blur', appendDefaultDomain);
+  identInput.addEventListener('blur', normalizeIdentifier);
 
   // Ngăn gửi nhiều lần + hiển thị trạng thái loading
   loginForm.addEventListener('submit', function(e) {
@@ -275,7 +288,7 @@ document.addEventListener('DOMContentLoaded', function() {
       return;
     }
     
-    appendDefaultDomain();
+    normalizeIdentifier();
     isSubmitting = true;
     
     submitBtn.disabled = true;

@@ -27,6 +27,7 @@ PHONE_PATTERN = re.compile(
 PHONE_FLEX_PATTERN = re.compile(
     r'(?:(?:\+?84)|0)[\s.\-]*[35789](?:[\s.\-]*\d){8}'
 )
+INVOICE_CODE_PATTERN = re.compile(r'\bHD\s*(\d+)\b', re.IGNORECASE)
 
 _BOILERPLATE_FIELD_PATTERNS = [
     r"khách\s*quen\s*:\s*(?:\[external\]|\[internal\]|[^,·•|\n\-]*)",
@@ -148,6 +149,7 @@ def extract_identifier_code_or_phone(text: str) -> Tuple[Optional[str], Optional
 
     phone = ""
     flex_match = PHONE_FLEX_PATTERN.search(clean_text)
+    INVOICE_CODE_PATTERN = re.compile(r'\bHD\s*(\d+)\b', re.IGNORECASE)
     if flex_match:
         phone = normalize_phone(flex_match.group(0))
     if not phone:
@@ -157,6 +159,15 @@ def extract_identifier_code_or_phone(text: str) -> Tuple[Optional[str], Optional
 
     return code, (phone or None)
 
+def extract_invoice_code(text: Optional[str]) -> str:
+    """Trích xuất mã hóa đơn cố định dạng HD + dãy số (VD: HD038906)."""
+    if not text:
+        return ""
+    clean_text = html.unescape(str(text))
+    match = INVOICE_CODE_PATTERN.search(clean_text)
+    if match:
+        return f"HD{match.group(1)}"
+    return ""
 
 def validate_status(raw_status: str, status_map: dict, metatype: str = "", state: str = "") -> str:
     normalized = (raw_status or "").strip().lower()
@@ -450,3 +461,62 @@ def extract_all_base_images(
         f"storage={len(img_groups['storage'])}, delivery={len(img_groups['delivery'])}"
     )
     return img_groups, by_field
+  
+def extract_base_image_items(payload: dict) -> List[Dict[str, str]]:
+"""
+Trả về danh sách ảnh kèm metadata [{'url', 'name', 'field'}] từ payload Base.vn,
+tận dụng extract_all_base_images + giải mã thêm hậu tố -names.
+"""
+if not isinstance(payload, dict):
+    return []
+
+_, by_field = extract_all_base_images(payload, "", {})
+if not by_field:
+    return []
+
+# Thu thập danh sách tên file gốc từ các key *-names
+sources = [payload]
+for k in ("custom_fields", "job"):
+    d = _parse_maybe_json_dict(payload.get(k))
+    if d:
+        sources.append(d)
+        if k == "job":
+            cf_job = _parse_maybe_json_dict(d.get("custom_fields"))
+            if cf_job:
+                sources.append(cf_job)
+
+names_by_field: Dict[str, List[str]] = {}
+for src in sources:
+    for k, v in src.items():
+        ks = str(k)
+        if ks.endswith("-names") and v:
+            field_clean = ks[:-6]
+            try:
+                decoded_names = _decode_base64_list(v)
+                if decoded_names:
+                    names_by_field[field_clean] = [str(n).strip() for n in decoded_names]
+            except Exception:
+                pass
+
+# Ưu tiên ảnh hóa đơn / hàng đã soạn lên trước ảnh serial / vật tư
+sorted_fields = sorted(
+    by_field.keys(),
+    key=lambda f: (0 if ("hoa_don" in f or "hang_da_soan" in f) else 1, f),
+)
+
+items: List[Dict[str, str]] = []
+seen = set()
+for field_name in sorted_fields:
+    urls = by_field.get(field_name) or []
+    names = names_by_field.get(field_name) or []
+    for idx, url in enumerate(urls):
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        items.append({
+            "url": url,
+            "name": names[idx] if idx < len(names) and names[idx] else f"Ảnh #{len(items) + 1}",
+            "field": field_name,
+        })
+
+return items

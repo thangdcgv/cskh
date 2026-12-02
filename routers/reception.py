@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status, File, Form, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -17,6 +17,11 @@ from routers.auth import get_current_user, get_current_user_or_redirect
 from routers.permissions import can_access, can_modify_warranty_record
 from templates_config import templates
 from websocket_manager import manager
+try:
+    from PIL import Image, ImageOps
+except ImportError:
+    Image = None
+    ImageOps = None
 
 logger = logging.getLogger("uvicorn.error")
 VN_TZ = timezone(timedelta(hours=7))
@@ -81,6 +86,22 @@ def escape_postgrest(value: str) -> str:
         .replace(")", "\\)")
     )
 
+CHAM_CONG_DEFAULT_CFG = {
+    "price_may_lon": 80000,
+    "price_may_ep": 50000,
+    "moc_km_1": 30000,
+    "moc_km_2": 50000,
+    "moc_km_3": 70000,
+    "moc_km_4": 80000,
+    "phi_vuot_50km": 5000,
+    "phu_cap_di_tinh": 500000,
+    "phu_cap_dem_ks": 350000,
+    "phu_cap_ngay_an": 200000,
+    "phu_cap_tho_phu": 80000,
+    "phu_cap_ngoai_gio": 200000,
+}
+
+INSTALLATION_KEYWORDS = ("ghld", "giao hang lap dat", "lap dat")
 
 EMPTY_NOTE_VALUES = {
     "",
@@ -267,15 +288,28 @@ async def reception_page(request: Request, user: dict = Depends(get_current_user
         can_w_create = bool(can_access("installation_warranty_create", user))
         can_w_edit = bool(can_access("installation_warranty_edit", user))
         can_w_delete = bool(can_access("installation_warranty_delete", user))
+        dept_ascii = _to_ascii_sms(str(user.get("department") or "")).strip().upper()
+        role = str(user.get("role") or "").strip().lower()
+        can_cc = bool(
+            can_access("installation_cham_cong", user)
+            or can_access("danh_sach_cham_cong", user)
+            or dept_ascii == "KTLD"
+            or "LAP DAT" in dept_ascii
+            or role in ("admin", "super admin", "system admin")
+        )
         return {
             "can_delete": can_delete,
             "can_install_warranty": bool(can_w_create or can_w_edit or can_w_delete),
             "can_install_warranty_create": can_w_create,
             "can_install_warranty_edit": can_w_edit,
             "can_install_warranty_delete": can_w_delete,
+            "can_install_cham_cong": can_cc,
         }
 
-    user_perms = await asyncio.to_thread(_resolve_page_perms)
+    user_perms, cham_cong_cfg = await asyncio.gather(
+        asyncio.to_thread(_resolve_page_perms),
+        asyncio.to_thread(_get_cham_cong_config),
+    )
 
     return templates.TemplateResponse(
         request=request,
@@ -283,6 +317,7 @@ async def reception_page(request: Request, user: dict = Depends(get_current_user
         context={
             "current_user": user,
             "user_perms": user_perms,
+            "cham_cong_config": cham_cong_cfg,
             "session": request.session,
             "supabase_url": getattr(settings, "SUPABASE_URL", ""),
             "supabase_anon_key": getattr(
@@ -622,7 +657,34 @@ async def list_installation_orders(
                     o["warranty_updated_by"] = latest_ed
                 logs = [str(wr.get("edit_log") or "").strip() for wr in linked_w if wr.get("edit_log")]
                 o["warranty_edit_log"] = "\n".join(logs)
+        # Làm giàu trạng thái chấm công lắp đặt từ bảng cham_cong
+        hd_candidates = set()
+        for o in orders:
+            raw_hd = re.sub(r"\s+", "", str(o.get("invoice_code") or "").strip().upper())
+            if raw_hd:
+                hd_candidates.add(raw_hd)
+                hd_candidates.add(raw_hd if raw_hd.startswith("HD") else f"HD{raw_hd}")
 
+        cc_by_hd: Dict[str, dict] = {}
+        if hd_candidates:
+            try:
+                cc_res = (
+                    supabase_admin.table("cham_cong")
+                    .select("id, username, ten, so_hoa_don, thanh_tien, trang_thai, thoi_gian")
+                    .in_("so_hoa_don", list(hd_candidates))
+                    .execute()
+                )
+                for row in (cc_res.data or []):
+                    key_hd = str(row.get("so_hoa_don") or "").strip().upper()
+                    if key_hd:
+                        cc_by_hd[key_hd] = row
+            except Exception as cc_err:
+                logger.warning(f"Không đọc được trạng thái cham_cong: {cc_err}")
+
+        for o in orders:
+            raw_hd = re.sub(r"\s+", "", str(o.get("invoice_code") or "").strip().upper())
+            norm_hd = (raw_hd if raw_hd.startswith("HD") else f"HD{raw_hd}") if raw_hd else ""
+            o["cham_cong_record"] = cc_by_hd.get(norm_hd) or cc_by_hd.get(raw_hd) or None
         s_kw = (staff_name or "").strip().lower()
         s_role = (staff_role or "all").strip().lower()
         if s_kw or s_role != "all":
@@ -1361,6 +1423,337 @@ async def delete_installation_order(order_id: str, user: dict = Depends(get_curr
     return {
         "success": True,
         "message": f"Đã xóa đơn lắp đặt [{result['code_label']}]!",
+    }
+
+#==== CÁC PHẦN DÀNH CHO NÚT CHẤM CÔNG ===== #
+
+def _is_ghld_order(order: dict) -> bool:
+    """Kiểm tra tiêu đề/mã/ghi chú đơn có chứa từ khóa GHLĐ / Giao hàng lắp đặt / Lắp đặt."""
+    raw_blob = " ".join(
+        str(order.get(k) or "")
+        for k in ("task_name", "title", "job_title", "job_name", "invoice_code", "note")
+    )
+    norm = _to_ascii_sms(raw_blob).lower()
+    norm = re.sub(r"[^a-z0-9\s]", " ", norm)
+    norm = re.sub(r"\s+", " ", norm).strip()
+    return any(kw in norm for kw in INSTALLATION_KEYWORDS)
+
+
+def _get_cham_cong_config() -> dict:
+    cfg = CHAM_CONG_DEFAULT_CFG.copy()
+    try:
+        res = supabase_admin.table("config_cham_cong").select("*").execute()
+        data = res.data or []
+        if not data:
+            return cfg
+        first = data[0]
+        if "key_name" in first and "value_num" in first:
+            for item in data:
+                k, v = item.get("key_name"), item.get("value_num")
+                if k and v is not None:
+                    try:
+                        cfg[k] = float(v)
+                    except (ValueError, TypeError):
+                        cfg[k] = v
+        else:
+            for k, v in first.items():
+                if k != "id" and v is not None:
+                    try:
+                        cfg[k] = float(v)
+                    except (ValueError, TypeError):
+                        cfg[k] = v
+    except Exception as e:
+        logger.warning(f"Dùng cấu hình chấm công mặc định: {e}")
+    return cfg
+
+
+def _calc_cham_cong_cost(
+    quang_duong: float,
+    so_may_lon: int,
+    so_may_nho: int,
+    so_may_ep: int,
+    so_nguoi_di_cung: int,
+    so_ngay_an: int,
+    so_dem_ks: int,
+    is_di_tinh: bool,
+    is_ngoai_gio: bool,
+    gia_thuong_luong: float,
+    phu_phi_phat_sinh: float,
+    cfg: dict,
+) -> dict:
+    device_cost = 0.0
+    distance_cost = 0.0
+    tho_phu_cost = 0.0
+    di_tinh_cost = 0.0
+
+    if is_di_tinh:
+        base_self = (
+            cfg.get("phu_cap_di_tinh", 500000)
+            + so_ngay_an * cfg.get("phu_cap_ngay_an", 200000)
+            + so_dem_ks * cfg.get("phu_cap_dem_ks", 350000)
+        )
+        di_tinh_cost = float(base_self + so_nguoi_di_cung * base_self)
+        tong_chinh = di_tinh_cost
+    else:
+        if quang_duong <= 0:
+            don_gia_km = 0
+        elif quang_duong <= 20:
+            don_gia_km = cfg.get("moc_km_1", 30000)
+        elif quang_duong <= 30:
+            don_gia_km = cfg.get("moc_km_2", 50000)
+        elif quang_duong <= 40:
+            don_gia_km = cfg.get("moc_km_3", 70000)
+        elif quang_duong <= 50:
+            don_gia_km = cfg.get("moc_km_4", 80000)
+        else:
+            don_gia_km = cfg.get("moc_km_4", 80000) + (quang_duong - 50) * cfg.get("phi_vuot_50km", 5000)
+
+        tong_may = so_may_lon + so_may_nho + so_may_ep
+        he_so_km = max(1, so_may_nho) if tong_may > 0 else 0
+        distance_cost = float(he_so_km * don_gia_km)
+        device_cost = float(
+            so_may_lon * cfg.get("price_may_lon", 80000)
+            + so_may_ep * cfg.get("price_may_ep", 50000)
+        )
+        tho_phu_cost = float(so_nguoi_di_cung * cfg.get("phu_cap_tho_phu", 80000))
+        tong_chinh = distance_cost + device_cost + tho_phu_cost
+
+    tien_ngoai_gio = (
+        float(gia_thuong_luong) if gia_thuong_luong > 0 else float(cfg.get("phu_cap_ngoai_gio", 200000))
+    ) if is_ngoai_gio else 0.0
+    phu_phi = float(phu_phi_phat_sinh)
+
+    return {
+        "device_cost": device_cost,
+        "distance_cost": distance_cost,
+        "tho_phu_cost": tho_phu_cost,
+        "di_tinh_cost": di_tinh_cost,
+        "tien_ngoai_gio": tien_ngoai_gio,
+        "phu_phi_phat_sinh": phu_phi,
+        "tong_tien": float(tong_chinh + tien_ngoai_gio + phu_phi),
+    }
+
+
+def _upload_cham_cong_image(file_bytes: bytes, filename: str) -> Optional[str]:
+    try:
+        if Image is not None and ImageOps is not None:
+            import io
+            img = Image.open(io.BytesIO(file_bytes))
+            img = ImageOps.exif_transpose(img)
+            if img.mode != "RGB":
+                img = img.convert("RGB")
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=85, optimize=True)
+            file_bytes = buf.getvalue()
+
+        time_prefix = datetime.now(VN_TZ).strftime("%Y%m%d_%H%M%S")
+        clean_name = re.sub(r"[^\w\.-]", "_", filename or "img").strip("_")
+        storage_path = f"{time_prefix}_{uuid4().hex[:6]}_{clean_name}.jpg"
+
+        supabase_admin.storage.from_("AnhChamCong").upload(
+            path=storage_path,
+            file=file_bytes,
+            file_options={"content-type": "image/jpeg"},
+        )
+        return supabase_admin.storage.from_("AnhChamCong").get_public_url(storage_path)
+    except Exception as e:
+        logger.error(f"Lỗi upload ảnh AnhChamCong: {e}")
+        return None
+
+
+@router.post("/installations/{order_id}/cham-cong")
+async def create_installation_cham_cong(
+    order_id: str,
+    user: dict = Depends(get_current_user),
+    so_hoa_don: str = Form(...),
+    noi_dung: str = Form(...),
+    quang_duong: float = Form(0.0),
+    combo_may_lon: int = Form(0),
+    combo_may_nho: int = Form(0),
+    combo_may_ep: int = Form(0),
+    so_ngay_an: int = Form(0),
+    so_dem_ks: int = Form(0),
+    so_nguoi_di_cung: int = Form(0),
+    phu_phi_phat_sinh: float = Form(0.0),
+    gia_thuong_luong: float = Form(0.0),
+    is_di_tinh: bool = Form(False),
+    is_ngoai_gio: bool = Form(False),
+    is_hotro_khac: bool = Form(False),
+    files: Optional[List[UploadFile]] = File(None),
+):
+    """Tạo phiếu chấm công lắp đặt (bảng cham_cong) trực tiếp từ đơn GHLĐ trong modal bảo hành."""
+    dept_ascii = _to_ascii_sms(str(user.get("department") or "")).strip().upper()
+    role = str(user.get("role") or "").strip().lower()
+    is_admin = role in ("admin", "super admin", "system admin")
+
+    def _can_cc() -> bool:
+        return bool(
+            can_access("installation_cham_cong", user)
+            or can_access("danh_sach_cham_cong", user)
+            or dept_ascii == "KTLD"
+            or "LAP DAT" in dept_ascii
+            or is_admin
+        )
+    if not await asyncio.to_thread(_can_cc):
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={"success": False, "message": "⛔ Chỉ KTV Lắp đặt (KTLĐ) mới được tạo đơn chấm công!"},
+        )
+
+    clean_hd_raw = re.sub(r"\s+", "", (so_hoa_don or "").strip().upper()).lstrip("#")
+    if len(clean_hd_raw) < 3:
+        return JSONResponse(status_code=400, content={"success": False, "message": "Số hóa đơn phải từ 3 ký tự trở lên!"})
+    final_hd = clean_hd_raw if clean_hd_raw.startswith("HD") else f"HD{clean_hd_raw}"
+
+    clean_noi_dung = (noi_dung or "").strip()
+    if len(clean_noi_dung) < 8:
+        return JSONResponse(status_code=400, content={"success": False, "message": "Địa chỉ / Nội dung công việc tối thiểu 8 ký tự!"})
+
+    if not is_di_tinh and (combo_may_lon + combo_may_nho + combo_may_ep) <= 0:
+        return JSONResponse(status_code=400, content={"success": False, "message": "Vui lòng chọn ít nhất 1 thiết bị lắp đặt!"})
+
+    if is_hotro_khac and so_nguoi_di_cung <= 0:
+        return JSONResponse(status_code=400, content={"success": False, "message": "Vui lòng nhập số lượng thợ phụ!"})
+
+    if not files or not any(f and f.filename for f in files):
+        return JSONResponse(status_code=400, content={"success": False, "message": "Vui lòng chụp/tải ít nhất 1 ảnh hóa đơn chứng từ!"})
+
+    username = str(
+        user.get("username") or user.get("so_dien_thoai") or user.get("email") or "").strip()
+    ho_ten = _get_actor_name(user) or username
+    if not username:
+        return JSONResponse(status_code=400, content={"success": False, "message": "Tài khoản chưa có username để liên kết bảng chấm công!"})
+
+    # Đọc bytes các file ảnh trước khi vào thread đồng bộ
+    file_items: List[tuple[bytes, str]] = []
+    for f in files:
+        if f and f.filename:
+            if not (f.content_type or "").startswith("image/"):
+                return JSONResponse(status_code=400, content={"success": False, "message": f"Tệp '{f.filename}' không phải định dạng ảnh!"})
+            raw_bytes = await f.read()
+            if len(raw_bytes) > 15 * 1024 * 1024:
+                return JSONResponse(status_code=400, content={"success": False, "message": f"Ảnh '{f.filename}' vượt quá 15MB!"})
+            file_items.append((raw_bytes, f.filename))
+
+    def _process_tx():
+        order_res = (
+            supabase_admin.table("installation_orders")
+            .select("*")
+            .eq("id", order_id)
+            .limit(1)
+            .execute()
+        )
+        if not order_res.data:
+            return {"error": (404, "Không tìm thấy đơn lắp đặt!")}
+        order = order_res.data[0]
+
+        if str(order.get("status") or "").strip().lower() != "completed":
+            return {"error": (400, "Đơn lắp đặt chưa hoàn thành, chưa thể chấm công!")}
+
+        if not _is_ghld_order(order) and not is_admin:
+            return {"error": (400, "Đơn này không thuộc nhóm Giao hàng lắp đặt (GHLĐ)!")}
+
+        dup_res = (
+            supabase_admin.table("cham_cong")
+            .select("id, ten, trang_thai")
+            .eq("so_hoa_don", final_hd)
+            .limit(1)
+            .execute()
+        )
+        if dup_res.data:
+            ex = dup_res.data[0]
+            return {"error": (400, f"Hóa đơn {final_hd} đã được chấm công bởi {ex.get('ten')} ({ex.get('trang_thai')})!")}
+
+        uploaded_urls = []
+        for raw_bytes, fname in file_items:
+            url = _upload_cham_cong_image(raw_bytes, fname)
+            if not url:
+                return {"error": (500, f"Lỗi tải ảnh '{fname}' lên kho lưu trữ!")}
+            uploaded_urls.append(url)
+
+        act_tho_phu = so_nguoi_di_cung if is_hotro_khac else 0
+        act_ngay_an = so_ngay_an if is_di_tinh else 0
+        act_dem_ks = so_dem_ks if is_di_tinh else 0
+
+        cfg = _get_cham_cong_config()
+        costs = _calc_cham_cong_cost(
+            quang_duong=quang_duong,
+            so_may_lon=combo_may_lon if not is_di_tinh else 0,
+            so_may_nho=combo_may_nho if not is_di_tinh else 0,
+            so_may_ep=combo_may_ep if not is_di_tinh else 0,
+            so_nguoi_di_cung=act_tho_phu,
+            so_ngay_an=act_ngay_an,
+            so_dem_ks=act_dem_ks,
+            is_di_tinh=is_di_tinh,
+            is_ngoai_gio=is_ngoai_gio,
+            gia_thuong_luong=gia_thuong_luong,
+            phu_phi_phat_sinh=phu_phi_phat_sinh,
+            cfg=cfg,
+        )
+
+        details = []
+        if is_di_tinh:
+            sub = []
+            if act_ngay_an > 0:
+                sub.append(f"{act_ngay_an} ngày ăn")
+            if act_dem_ks > 0:
+                sub.append(f"{act_dem_ks} đêm KS")
+            details.append(f"Đi tỉnh ({', '.join(sub)})" if sub else "Đi tỉnh")
+        if act_tho_phu > 0:
+            details.append(f"+{act_tho_phu} người đi cùng")
+        if is_ngoai_gio:
+            val_ng = gia_thuong_luong if gia_thuong_luong > 0 else cfg.get("phu_cap_ngoai_gio", 200000)
+            details.append(f"Ngoài giờ: {val_ng:,.0f}đ")
+        if phu_phi_phat_sinh > 0:
+            details.append(f"Phụ phí: {phu_phi_phat_sinh:,.0f}đ")
+        noi_dung_final = f"{clean_noi_dung} [{', '.join(details)}]" if details else clean_noi_dung
+
+        payload = {
+            "username": username,
+            "ten": ho_ten,
+            "thoi_gian": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "so_hoa_don": final_hd,
+            "noi_dung": noi_dung_final,
+            "quang_duong": float(quang_duong),
+            "combo": int(combo_may_lon + combo_may_nho + combo_may_ep),
+            "thanh_tien": costs["tong_tien"],
+            "device_cost": costs["device_cost"],
+            "distance_cost": costs["distance_cost"],
+            "tho_phu_cost": costs["tho_phu_cost"],
+            "di_tinh_cost": costs["di_tinh_cost"],
+            "tien_ngoai_gio": costs["tien_ngoai_gio"],
+            "phu_phi_phat_sinh": costs["phu_phi_phat_sinh"],
+            "hinh_anh": ",".join(uploaded_urls),
+            "trang_thai": "Chờ duyệt",
+            "ghi_chu_duyet": None,
+        }
+
+        ins_res = _safe_table_insert(supabase_admin, "cham_cong", payload)
+        if not ins_res.data:
+            return {"error": (500, "Không thể ghi phiếu chấm công vào Supabase!")}
+
+        # Nếu đơn trên Base chưa có invoice_code thì lưu lại final_hd để lần sau tải trang vẫn khớp trạng thái Đã CC
+        if not str(order.get("invoice_code") or "").strip():
+            _safe_table_update(
+                supabase_admin,
+                "installation_orders",
+                {"invoice_code": final_hd, "updated_at": datetime.now(timezone.utc).isoformat()},
+                "id",
+                order_id,
+            )
+
+        return {"record": ins_res.data[0]}
+
+    result = await asyncio.to_thread(_process_tx)
+    if "error" in result:
+        code, msg = result["error"]
+        return JSONResponse(status_code=code, content={"success": False, "message": msg})
+
+    rec = result["record"]
+    return {
+        "success": True,
+        "message": f"Đã gửi chấm công lắp đặt {rec['so_hoa_don']} ({rec['thanh_tien']:,.0f}đ)!",
+        "record": rec,
     }
 
 # ==================== 4. CHI TIẾT PHIẾU (ROUTE ĐỘNG ĐẶT SAU CÙNG) ====================

@@ -1,7 +1,7 @@
 import base64
+import hashlib
 import html
 import json
-import hashlib
 import logging
 import random
 import re
@@ -27,6 +27,7 @@ PHONE_PATTERN = re.compile(
 PHONE_FLEX_PATTERN = re.compile(
     r'(?:(?:\+?84)|0)[\s.\-]*[35789](?:[\s.\-]*\d){8}'
 )
+
 INVOICE_CODE_PATTERN = re.compile(r'\bHD\s*(\d+)\b', re.IGNORECASE)
 
 _BOILERPLATE_FIELD_PATTERNS = [
@@ -51,6 +52,19 @@ _EMPTY_NOTE_TOKENS = {
     "none",
     "null",
 }
+
+_IMG_RECEIVED_KEYWORDS = (
+    "tiep_nhan", "nhan_may", "hien_trang", "ban_dau", "received", "checkin"
+)
+_IMG_REPAIR_KEYWORDS = (
+    "sua_chua", "kiem_tra", "ky_thuat", "ktv", "loi", "linh_kien", "test", "repair"
+)
+_IMG_STORAGE_KEYWORDS = (
+    "luu_kho", "kho", "hoa_don", "hang_da_soan", "dong_goi", "storage", "warehouse"
+)
+_IMG_DELIVERY_KEYWORDS = (
+    "giao_nhan", "chanh_xe", "van_chuyen", "ship", "ban_giao", "tra_may", "delivery"
+)
 
 
 # =========================================================
@@ -105,6 +119,11 @@ def strip_base_boilerplate(text: Optional[str]) -> str:
     return cleaned
 
 
+def clean_base_content(raw_text: str) -> str:
+    """Làm sạch chuỗi gộp content_short của Base nếu không có custom field."""
+    return strip_base_boilerplate(raw_text)
+
+
 # =========================================================
 # HÀM XỬ LÝ CHUẨN HÓA & TRÍCH XUẤT
 # =========================================================
@@ -117,11 +136,6 @@ def generate_ticket_code() -> str:
 
     suffix = random.randint(low, high)
     return f"{TICKET_PREFIX}{date_str}-{suffix}"
-
-
-def clean_base_content(raw_text: str) -> str:
-    """Làm sạch chuỗi gộp content_short của Base nếu không có custom field."""
-    return strip_base_boilerplate(raw_text)
 
 
 def normalize_phone(phone: Optional[str]) -> str:
@@ -149,7 +163,6 @@ def extract_identifier_code_or_phone(text: str) -> Tuple[Optional[str], Optional
 
     phone = ""
     flex_match = PHONE_FLEX_PATTERN.search(clean_text)
-    INVOICE_CODE_PATTERN = re.compile(r'\bHD\s*(\d+)\b', re.IGNORECASE)
     if flex_match:
         phone = normalize_phone(flex_match.group(0))
     if not phone:
@@ -158,6 +171,7 @@ def extract_identifier_code_or_phone(text: str) -> Tuple[Optional[str], Optional
             phone = normalize_phone(phone_match.group(0))
 
     return code, (phone or None)
+
 
 def extract_invoice_code(text: Optional[str]) -> str:
     """Trích xuất mã hóa đơn cố định dạng HD + dãy số (VD: HD038906)."""
@@ -168,6 +182,7 @@ def extract_invoice_code(text: Optional[str]) -> str:
     if match:
         return f"HD{match.group(1)}"
     return ""
+
 
 def validate_status(raw_status: str, status_map: dict, metatype: str = "", state: str = "") -> str:
     normalized = (raw_status or "").strip().lower()
@@ -295,20 +310,6 @@ def _decode_base64_list(raw_val) -> list:
         raw_b64 += "=" * (4 - len(raw_b64) % 4)
     parsed = json.loads(base64.b64decode(raw_b64).decode("utf-8"))
     return parsed if isinstance(parsed, list) else [parsed]
-
-
-_IMG_RECEIVED_KEYWORDS = (
-    "tiep_nhan", "nhan_may", "hien_trang", "ban_dau", "received", "checkin"
-)
-_IMG_REPAIR_KEYWORDS = (
-    "sua_chua", "kiem_tra", "ky_thuat", "ktv", "loi", "linh_kien", "test", "repair"
-)
-_IMG_STORAGE_KEYWORDS = (
-    "luu_kho", "kho", "hoa_don", "hang_da_soan", "dong_goi", "storage", "warehouse"
-)
-_IMG_DELIVERY_KEYWORDS = (
-    "giao_nhan", "chanh_xe", "van_chuyen", "ship", "ban_giao", "tra_may", "delivery"
-)
 
 
 def _classify_image_bucket(
@@ -461,62 +462,63 @@ def extract_all_base_images(
         f"storage={len(img_groups['storage'])}, delivery={len(img_groups['delivery'])}"
     )
     return img_groups, by_field
-  
+
+
 def extract_base_image_items(payload: dict) -> List[Dict[str, str]]:
-"""
-Trả về danh sách ảnh kèm metadata [{'url', 'name', 'field'}] từ payload Base.vn,
-tận dụng extract_all_base_images + giải mã thêm hậu tố -names.
-"""
-if not isinstance(payload, dict):
-    return []
+    """
+    Trả về danh sách ảnh kèm metadata [{'url', 'name', 'field'}] từ payload Base.vn,
+    tận dụng extract_all_base_images + giải mã thêm hậu tố -names.
+    """
+    if not isinstance(payload, dict):
+        return []
 
-_, by_field = extract_all_base_images(payload, "", {})
-if not by_field:
-    return []
+    _, by_field = extract_all_base_images(payload, "", {})
+    if not by_field:
+        return []
 
-# Thu thập danh sách tên file gốc từ các key *-names
-sources = [payload]
-for k in ("custom_fields", "job"):
-    d = _parse_maybe_json_dict(payload.get(k))
-    if d:
-        sources.append(d)
-        if k == "job":
-            cf_job = _parse_maybe_json_dict(d.get("custom_fields"))
-            if cf_job:
-                sources.append(cf_job)
+    # Thu thập danh sách tên file gốc từ các key *-names
+    sources = [payload]
+    for k in ("custom_fields", "job"):
+        d = _parse_maybe_json_dict(payload.get(k))
+        if d:
+            sources.append(d)
+            if k == "job":
+                cf_job = _parse_maybe_json_dict(d.get("custom_fields"))
+                if cf_job:
+                    sources.append(cf_job)
 
-names_by_field: Dict[str, List[str]] = {}
-for src in sources:
-    for k, v in src.items():
-        ks = str(k)
-        if ks.endswith("-names") and v:
-            field_clean = ks[:-6]
-            try:
-                decoded_names = _decode_base64_list(v)
-                if decoded_names:
-                    names_by_field[field_clean] = [str(n).strip() for n in decoded_names]
-            except Exception:
-                pass
+    names_by_field: Dict[str, List[str]] = {}
+    for src in sources:
+        for k, v in src.items():
+            ks = str(k)
+            if ks.endswith("-names") and v:
+                field_clean = ks[:-6]
+                try:
+                    decoded_names = _decode_base64_list(v)
+                    if decoded_names:
+                        names_by_field[field_clean] = [str(n).strip() for n in decoded_names]
+                except Exception:
+                    pass
 
-# Ưu tiên ảnh hóa đơn / hàng đã soạn lên trước ảnh serial / vật tư
-sorted_fields = sorted(
-    by_field.keys(),
-    key=lambda f: (0 if ("hoa_don" in f or "hang_da_soan" in f) else 1, f),
-)
+    # Ưu tiên ảnh hóa đơn / hàng đã soạn lên trước ảnh serial / vật tư
+    sorted_fields = sorted(
+        by_field.keys(),
+        key=lambda f: (0 if ("hoa_don" in f or "hang_da_soan" in f) else 1, f),
+    )
 
-items: List[Dict[str, str]] = []
-seen = set()
-for field_name in sorted_fields:
-    urls = by_field.get(field_name) or []
-    names = names_by_field.get(field_name) or []
-    for idx, url in enumerate(urls):
-        if not url or url in seen:
-            continue
-        seen.add(url)
-        items.append({
-            "url": url,
-            "name": names[idx] if idx < len(names) and names[idx] else f"Ảnh #{len(items) + 1}",
-            "field": field_name,
-        })
+    items: List[Dict[str, str]] = []
+    seen = set()
+    for field_name in sorted_fields:
+        urls = by_field.get(field_name) or []
+        names = names_by_field.get(field_name) or []
+        for idx, url in enumerate(urls):
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            items.append({
+                "url": url,
+                "name": names[idx] if idx < len(names) and names[idx] else f"Ảnh #{len(items) + 1}",
+                "field": field_name,
+            })
 
-return items
+    return items

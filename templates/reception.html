@@ -513,8 +513,13 @@ function ReceptionApp() {
 	  return ['ghld', 'giao hang lap dat', 'lap dat'].some((kw) => norm.includes(kw));
 	};
 
-	const canInstallChamCong = Boolean(window.CAN_INSTALL_CHAM_CONG);
-	const ccConfig = window.CHAM_CONG_CONFIG || {
+	const userRole = String(currentUser.role || '').trim().toLowerCase();
+	const userDept = String(currentUser.department || '').trim().toUpperCase();
+	const isAdmin = ['admin', 'superadmin', 'owner'].includes(userRole);
+	const canInstallChamCong =
+	  Boolean(window.CAN_INSTALL_CHAM_CONG) || isAdmin || ['ALL', 'KTLD'].includes(userDept);
+
+	const ccConfig = {
 	  price_may_lon: 80000,
 	  price_may_ep: 50000,
 	  moc_km_1: 30000,
@@ -527,6 +532,7 @@ function ReceptionApp() {
 	  phu_cap_ngay_an: 200000,
 	  phu_cap_tho_phu: 80000,
 	  phu_cap_ngoai_gio: 200000,
+	  ...(window.CHAM_CONG_CONFIG || {}),
 	};
 
 	// 3. State cho Modal Chấm công

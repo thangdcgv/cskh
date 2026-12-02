@@ -42,6 +42,8 @@
     || window.CAN_INSTALL_WARRANTY_EDIT
     || window.CAN_INSTALL_WARRANTY_DELETE
   );
+  window.CAN_INSTALL_CHAM_CONG = "{{ 'true' if (user_perms and user_perms.get('can_install_cham_cong')) else 'false' }}" === "true";
+  window.CHAM_CONG_CONFIG = {{ cham_cong_config | tojson | safe if cham_cong_config else '{}' }};
   window.CURRENT_USER = {
     id: "{{ current_user.get('id', '') if current_user else '' }}",
     username: "{{ current_user.get('username', '') if current_user else '' }}",
@@ -55,6 +57,7 @@
 
 {% raw %}
 <script type="text/babel">
+
 const { useState, useEffect, useRef, useCallback, useMemo } = React;
 const API_BASE = "/api/reception";
 
@@ -487,6 +490,102 @@ function ReceptionApp() {
     toastTimerRef.current = setTimeout(() => setToast(null), 5000);
   };
 
+  //helper and state for cham cong
+  
+  // 1. Hàm chuẩn hóa tiếng Việt & kiểm tra từ khóa GHLĐ / Lắp đặt
+	const normalizeVnText = (str) =>
+	  String(str || '')
+		.replace(/đ/g, 'd')
+		.replace(/Đ/g, 'D')
+		.normalize('NFD')
+		.replace(/[\u0300-\u036f]/g, '')
+		.toLowerCase()
+		.replace(/[^a-z0-9\s]/g, ' ')
+		.replace(/\s+/g, ' ')
+		.trim();
+
+	const isGhldOrder = (r) => {
+	  if (!r) return false;
+	  const blob = [r.task_name, r.title, r.job_title, r.job_name, r.invoice_code, r.note]
+		.filter(Boolean)
+		.join(' ');
+	  const norm = normalizeVnText(blob);
+	  return ['ghld', 'giao hang lap dat', 'lap dat'].some((kw) => norm.includes(kw));
+	};
+
+	const canInstallChamCong = Boolean(window.CAN_INSTALL_CHAM_CONG);
+	const ccConfig = window.CHAM_CONG_CONFIG || {
+	  price_may_lon: 80000,
+	  price_may_ep: 50000,
+	  moc_km_1: 30000,
+	  moc_km_2: 50000,
+	  moc_km_3: 70000,
+	  moc_km_4: 80000,
+	  phi_vuot_50km: 5000,
+	  phu_cap_di_tinh: 500000,
+	  phu_cap_dem_ks: 350000,
+	  phu_cap_ngay_an: 200000,
+	  phu_cap_tho_phu: 80000,
+	  phu_cap_ngoai_gio: 200000,
+	};
+
+	// 3. State cho Modal Chấm công
+	const [ccModalOrder, setCcModalOrder] = React.useState(null);
+	const [ccSubmitting, setCcSubmitting] = React.useState(false);
+	const [ccFiles, setCcFiles] = React.useState([]);
+	const [ccForm, setCcForm] = React.useState({
+	  so_hoa_don: '',
+	  quang_duong: '',
+	  combo_may_lon: 0,
+	  combo_may_nho: 1,
+	  combo_may_ep: 0,
+	  is_di_tinh: false,
+	  so_ngay_an: 0,
+	  so_dem_ks: 0,
+	  is_hotro_khac: false,
+	  so_nguoi_di_cung: 1,
+	  phu_phi_phat_sinh: 0,
+	  is_ngoai_gio: false,
+	  gia_thuong_luong: ccConfig.phu_cap_ngoai_gio || 200000,
+	  noi_dung: '',
+	});
+
+	const openChamCongModal = (r) => {
+	  if (String(r?.status || '').toLowerCase() !== 'completed') {
+		return showToast('⚠️ Chỉ được chấm công khi đơn lắp đặt đã hoàn thành!', 'error');
+	  }
+	  const autoHd = String(r.invoice_code || r.base_job_id || '')
+		.trim()
+		.toUpperCase();
+	  const warrantyCount = Array.isArray(r.warranty_records) ? r.warranty_records.length : 0;
+	  const autoNote = [
+		r.address ? r.address.trim() : '',
+		r.customer_name ? `KH: ${r.customer_name.trim()}` : '',
+		r.model_hint ? `Máy: ${r.model_hint.trim()}` : '',
+	  ]
+		.filter(Boolean)
+		.join(' - ');
+
+	  setCcForm({
+		so_hoa_don: autoHd,
+		quang_duong: '',
+		combo_may_lon: 0,
+		combo_may_nho: Math.max(1, warrantyCount),
+		combo_may_ep: 0,
+		is_di_tinh: false,
+		so_ngay_an: 0,
+		so_dem_ks: 0,
+		is_hotro_khac: false,
+		so_nguoi_di_cung: 1,
+		phu_phi_phat_sinh: 0,
+		is_ngoai_gio: false,
+		gia_thuong_luong: Number(ccConfig.phu_cap_ngoai_gio || 200000),
+		noi_dung: autoNote,
+	  });
+	  setCcFiles([]);
+	  setCcModalOrder(r);
+	};
+  //end helper
   const canDeleteTicket = Boolean(window.CAN_DELETE_TICKET);
   const canInstallWarrantyCreate = Boolean(window.CAN_INSTALL_WARRANTY_CREATE);
   const canInstallWarrantyEdit = Boolean(window.CAN_INSTALL_WARRANTY_EDIT);
@@ -2327,65 +2426,95 @@ function ReceptionApp() {
                             )}
                           </div>
 
-                          <div className="mt-3 flex gap-1.5 pt-2.5 border-t border-slate-700/50">
-                            <button
-                              type="button"
-                              onClick={() => openInstallEditModal(r)}
-                              className="flex-1 h-8 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded text-[11px] font-bold transition-all flex items-center justify-center gap-1"
-                            >
-                              <i className="fa-solid fa-pen-to-square text-sky-400"></i>
-                              <span>Chuẩn hóa</span>
-                            </button>
+                          <div className="mt-3 flex flex-wrap gap-1.5 pt-2.5 border-t border-slate-700/50">
+							  <button
+								type="button"
+								onClick={() => openInstallEditModal(r)}
+								className="flex-1 min-w-[88px] h-8 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded text-[11px] font-bold transition-all flex items-center justify-center gap-1"
+							  >
+								<i className="fa-solid fa-pen-to-square text-sky-400"></i>
+								<span>Chuẩn hóa</span>
+							  </button>
 
-                            {canDeleteInstall && (
-                              <button
-                                type="button"
-                                onClick={() => openInstallDeleteModal(r)}
-                                className="w-8 h-8 shrink-0 bg-rose-950/80 hover:bg-rose-600 text-rose-400 hover:text-white border border-rose-800/60 rounded text-[11px] transition-all flex items-center justify-center"
-                                title="Xóa đơn lắp đặt (khi đã xóa trên Base)"
-                              >
-                                <i className="fa-solid fa-trash-can"></i>
-                              </button>
-                            )}
+							  {canDeleteInstall && (
+								<button
+								  type="button"
+								  onClick={() => openInstallDeleteModal(r)}
+								  className="w-8 h-8 shrink-0 bg-rose-950/80 hover:bg-rose-600 text-rose-400 hover:text-white border border-rose-800/60 rounded text-[11px] transition-all flex items-center justify-center"
+								  title="Xóa đơn lắp đặt (khi đã xóa trên Base)"
+								>
+								  <i className="fa-solid fa-trash-can"></i>
+								</button>
+							  )}
 
-                            {isCompleted && (
-                              hasWarranty ? (
-                                (canInstallWarrantyEdit || canInstallWarrantyDelete) && (
-                                  <button
-                                    type="button"
-                                    disabled={loadingWarrantyOrderId === r.id}
-                                    onClick={() => openWarrantyModal(r, true)}
-                                    className={`flex-[1.4] h-8 text-white rounded text-[11px] font-bold shadow transition-all flex items-center justify-center gap-1 ${
-                                      canInstallWarrantyEdit
-                                        ? 'bg-amber-600/90 hover:bg-amber-500'
-                                        : 'bg-rose-700/90 hover:bg-rose-600'
-                                    }`}
-                                  >
-                                    <i className={`fa-solid ${
-                                      loadingWarrantyOrderId === r.id
-                                        ? 'fa-spinner animate-spin'
-                                        : canInstallWarrantyEdit
-                                          ? 'fa-file-pen'
-                                          : 'fa-trash-can'
-                                    }`}></i>
-                                    <span>{canInstallWarrantyEdit ? 'Sửa phiếu BH' : 'Xem / Xóa BH'}</span>
-                                  </button>
-                                )
-                              ) : (
-                                canInstallWarrantyCreate && (
-                                  <button
-                                    type="button"
-                                    disabled={loadingWarrantyOrderId === r.id}
-                                    onClick={() => openWarrantyModal(r, false)}
-                                    className="flex-[1.4] h-8 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[11px] font-bold shadow transition-all flex items-center justify-center gap-1"
-                                  >
-                                    <i className={`fa-solid ${loadingWarrantyOrderId === r.id ? 'fa-spinner animate-spin' : 'fa-file-shield'}`}></i>
-                                    <span>Tạo phiếu BH</span>
-                                  </button>
-                                )
-                              )
-                            )}
-                          </div>
+							  {isCompleted && (
+								hasWarranty ? (
+								  (canInstallWarrantyEdit || canInstallWarrantyDelete) && (
+									<button
+									  type="button"
+									  disabled={loadingWarrantyOrderId === r.id}
+									  onClick={() => openWarrantyModal(r, true)}
+									  className={`flex-[1.3] min-w-[105px] h-8 text-white rounded text-[11px] font-bold shadow transition-all flex items-center justify-center gap-1 ${
+										canInstallWarrantyEdit
+										  ? 'bg-amber-600/90 hover:bg-amber-500'
+										  : 'bg-rose-700/90 hover:bg-rose-600'
+									  }`}
+									>
+									  <i
+										className={`fa-solid ${
+										  loadingWarrantyOrderId === r.id
+											? 'fa-spinner animate-spin'
+											: canInstallWarrantyEdit
+											  ? 'fa-file-pen'
+											  : 'fa-trash-can'
+										}`}
+									  ></i>
+									  <span>{canInstallWarrantyEdit ? 'Sửa phiếu BH' : 'Xem / Xóa BH'}</span>
+									</button>
+								  )
+								) : (
+								  canInstallWarrantyCreate && (
+									<button
+									  type="button"
+									  disabled={loadingWarrantyOrderId === r.id}
+									  onClick={() => openWarrantyModal(r, false)}
+									  className="flex-[1.3] min-w-[105px] h-8 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[11px] font-bold shadow transition-all flex items-center justify-center gap-1"
+									>
+									  <i
+										className={`fa-solid ${
+										  loadingWarrantyOrderId === r.id ? 'fa-spinner animate-spin' : 'fa-file-shield'
+										}`}
+									  ></i>
+									  <span>Tạo phiếu BH</span>
+									</button>
+								  )
+								)
+							  )}
+
+							  {/* NÚT CHẤM CÔNG LẮP ĐẶT (CHỈ ĐƠN ĐÃ HOÀN THÀNH & CÓ TỪ KHÓA GHLĐ / LẮP ĐẶT) */}
+							  {canInstallChamCong && isGhldOrder(r) && (
+								r.cham_cong_record ? (
+								  <button
+									type="button"
+									disabled
+									title={`Đã chấm công: ${Number(r.cham_cong_record.thanh_tien || 0).toLocaleString('vi-VN')}đ (${r.cham_cong_record.trang_thai || 'Chờ duyệt'})`}
+									className="flex-1 min-w-[105px] h-8 bg-teal-950/90 text-teal-300 border border-teal-700/60 rounded text-[11px] font-bold flex items-center justify-center gap-1 cursor-default"
+								  >
+									<i className="fa-solid fa-circle-check text-teal-400"></i>
+									<span>Đã CC ({r.cham_cong_record.trang_thai || 'Chờ duyệt'})</span>
+								  </button>
+								) : isCompleted ? (
+								  <button
+									type="button"
+									onClick={() => openChamCongModal(r)}
+									className="flex-1 min-w-[105px] h-8 bg-sky-600 hover:bg-sky-500 text-white rounded text-[11px] font-bold shadow transition-all flex items-center justify-center gap-1"
+								  >
+									<i className="fa-solid fa-clipboard-check"></i>
+									<span>Chấm công</span>
+								  </button>
+								) : null
+							  )}
+							</div>
                         </div>
                       );
                     }
@@ -3249,9 +3378,340 @@ function ReceptionApp() {
           )}
         </>
       )}
+	  {/* MODAL CHẤM CÔNG LẮP ĐẶT NHANH */}
+		{ccModalOrder && (
+		  <div
+			className="fixed inset-0 z-[9990] flex items-center justify-center bg-black/80 backdrop-blur-[2px] p-3"
+			onClick={(e) => {
+			  if (e.target === e.currentTarget && !ccSubmitting) setCcModalOrder(null);
+			}}
+		  >
+			<div className="w-full max-w-md bg-[#0e1424] border border-sky-500/40 rounded-xl shadow-2xl overflow-hidden text-slate-100">
+			  <div className="px-4 py-3 bg-slate-800/90 border-b border-slate-700 flex items-center justify-between">
+				<div className="flex items-center gap-2">
+				  <i className="fa-solid fa-clipboard-check text-sky-400"></i>
+				  <h3 className="text-sm font-bold text-white">Chấm công lắp đặt (GHLĐ)</h3>
+				</div>
+				<button
+				  type="button"
+				  onClick={() => !ccSubmitting && setCcModalOrder(null)}
+				  className="text-slate-400 hover:text-white text-sm"
+				>
+				  <i className="fa-solid fa-xmark"></i>
+				</button>
+			  </div>
+
+			  <form
+				onSubmit={async (e) => {
+				  e.preventDefault();
+				  if (!ccFiles.length) {
+					return showToast('⚠️ Vui lòng chọn ít nhất 1 ảnh hóa đơn / bàn giao!', 'error');
+				  }
+				  setCcSubmitting(true);
+				  try {
+					const compressImg = (file, maxW = 1600, quality = 0.8) =>
+					  new Promise((resolve) => {
+						const img = new Image();
+						const objUrl = URL.createObjectURL(file);
+						img.src = objUrl;
+						img.onload = () => {
+						  URL.revokeObjectURL(objUrl);
+						  let w = img.width;
+						  let h = img.height;
+						  if (w > maxW) {
+							h = Math.round((h * maxW) / w);
+							w = maxW;
+						  }
+						  const canvas = document.createElement('canvas');
+						  canvas.width = w;
+						  canvas.height = h;
+						  canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+						  canvas.toBlob(
+							(blob) =>
+							  resolve(
+								blob ? new File([blob], file.name, { type: 'image/jpeg' }) : file
+							  ),
+							'image/jpeg',
+							quality
+						  );
+						};
+						img.onerror = () => {
+						  URL.revokeObjectURL(objUrl);
+						  resolve(file);
+						};
+					  });
+
+					const fd = new FormData();
+					fd.append('so_hoa_don', ccForm.so_hoa_don.trim());
+					fd.append('quang_duong', String(ccForm.quang_duong || 0));
+					fd.append('combo_may_lon', String(ccForm.combo_may_lon || 0));
+					fd.append('combo_may_nho', String(ccForm.combo_may_nho || 0));
+					fd.append('combo_may_ep', String(ccForm.combo_may_ep || 0));
+					fd.append('is_di_tinh', String(ccForm.is_di_tinh));
+					fd.append('so_ngay_an', String(ccForm.so_ngay_an || 0));
+					fd.append('so_dem_ks', String(ccForm.so_dem_ks || 0));
+					fd.append('is_hotro_khac', String(ccForm.is_hotro_khac));
+					fd.append('so_nguoi_di_cung', String(ccForm.so_nguoi_di_cung || 0));
+					fd.append('phu_phi_phat_sinh', String(ccForm.phu_phi_phat_sinh || 0));
+					fd.append('is_ngoai_gio', String(ccForm.is_ngoai_gio));
+					fd.append('gia_thuong_luong', String(ccForm.gia_thuong_luong || 0));
+					fd.append('noi_dung', ccForm.noi_dung.trim());
+
+					const compressed = await Promise.all(ccFiles.map((f) => compressImg(f)));
+					compressed.forEach((f) => fd.append('files', f));
+
+					const res = await fetch(
+					  `${API_BASE}/installations/${ccModalOrder.id}/cham-cong`,
+					  { method: 'POST', body: fd }
+					);
+					const data = await handleResponse(res);
+
+					setInstallRecords((prev) =>
+					  prev.map((item) =>
+						item.id === ccModalOrder.id
+						  ? {
+							  ...item,
+							  invoice_code: item.invoice_code || data.record?.so_hoa_don || item.invoice_code,
+							  cham_cong_record: data.record,
+							}
+						  : item
+					  )
+					);
+					setCcModalOrder(null);
+					showToast(`✅ ${data.message}`, 'success');
+				  } catch (err) {
+					showToast(err.message || 'Lỗi kết nối máy chủ khi gửi chấm công!', 'error');
+				  } finally {
+					setCcSubmitting(false);
+				  }
+				}}
+				className="p-4 space-y-3 max-h-[82vh] overflow-y-auto text-xs"
+			  >
+				<div className="grid grid-cols-2 gap-2.5">
+				  <div>
+					<label className="block text-slate-300 font-semibold mb-1">Số hóa đơn *</label>
+					<input
+					  type="text"
+					  required
+					  value={ccForm.so_hoa_don}
+					  onChange={(e) =>
+						setCcForm({ ...ccForm, so_hoa_don: e.target.value.toUpperCase().replace(/\s+/g, '') })
+					  }
+					  placeholder="VD: 12345"
+					  className="w-full h-8 px-2.5 bg-slate-900 border border-slate-700 rounded text-white font-semibold uppercase focus:border-sky-500 outline-none"
+					/>
+				  </div>
+				  <div>
+					<label className="block text-slate-300 font-semibold mb-1">Quãng đường (KM) *</label>
+					<input
+					  type="number"
+					  step="0.1"
+					  min="0"
+					  required={!ccForm.is_di_tinh}
+					  value={ccForm.quang_duong}
+					  onChange={(e) => setCcForm({ ...ccForm, quang_duong: e.target.value })}
+					  placeholder="Nhập số KM"
+					  className="w-full h-8 px-2.5 bg-slate-900 border border-slate-700 rounded text-white focus:border-sky-500 outline-none"
+					/>
+				  </div>
+				</div>
+
+				{/* Số lượng máy */}
+				<div className="grid grid-cols-3 gap-2">
+				  <div>
+					<label className="block text-slate-400 mb-1">Máy lớn</label>
+					<input
+					  type="number"
+					  min="0"
+					  value={ccForm.combo_may_lon}
+					  onChange={(e) => setCcForm({ ...ccForm, combo_may_lon: Number(e.target.value) || 0 })}
+					  className="w-full h-8 px-2 bg-slate-900 border border-slate-700 rounded text-white text-center font-bold focus:border-sky-500 outline-none"
+					/>
+				  </div>
+				  <div>
+					<label className="block text-slate-400 mb-1">Máy nhỏ</label>
+					<input
+					  type="number"
+					  min="0"
+					  value={ccForm.combo_may_nho}
+					  onChange={(e) => setCcForm({ ...ccForm, combo_may_nho: Number(e.target.value) || 0 })}
+					  className="w-full h-8 px-2 bg-slate-900 border border-slate-700 rounded text-white text-center font-bold focus:border-sky-500 outline-none"
+					/>
+				  </div>
+				  <div>
+					<label className="block text-slate-400 mb-1">Máy ép (&gt;40x60)</label>
+					<input
+					  type="number"
+					  min="0"
+					  value={ccForm.combo_may_ep}
+					  onChange={(e) => setCcForm({ ...ccForm, combo_may_ep: Number(e.target.value) || 0 })}
+					  className="w-full h-8 px-2 bg-slate-900 border border-slate-700 rounded text-white text-center font-bold focus:border-sky-500 outline-none"
+					/>
+				  </div>
+				</div>
+
+				{/* Tùy chọn công việc */}
+				<div className="flex flex-wrap gap-4 pt-1">
+				  <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-200">
+					<input
+					  type="checkbox"
+					  checked={ccForm.is_di_tinh}
+					  onChange={(e) => setCcForm({ ...ccForm, is_di_tinh: e.target.checked })}
+					  className="rounded border-slate-600 bg-slate-800 accent-sky-500"
+					/>
+					<span>Đi tỉnh</span>
+				  </label>
+				  <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-200">
+					<input
+					  type="checkbox"
+					  checked={ccForm.is_ngoai_gio}
+					  onChange={(e) => setCcForm({ ...ccForm, is_ngoai_gio: e.target.checked })}
+					  className="rounded border-slate-600 bg-slate-800 accent-sky-500"
+					/>
+					<span>Ngoài giờ</span>
+				  </label>
+				  <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-200">
+					<input
+					  type="checkbox"
+					  checked={ccForm.is_hotro_khac}
+					  onChange={(e) => setCcForm({ ...ccForm, is_hotro_khac: e.target.checked })}
+					  className="rounded border-slate-600 bg-slate-800 accent-sky-500"
+					/>
+					<span>Có thợ phụ</span>
+				  </label>
+				</div>
+
+				{ccForm.is_di_tinh && (
+				  <div className="p-2.5 rounded-lg bg-emerald-950/40 border border-emerald-800/50 space-y-2">
+					<div className="text-[11px] text-emerald-300">
+					  Phụ cấp đi tỉnh: <b>{Number(ccConfig.phu_cap_di_tinh || 0).toLocaleString('vi-VN')}đ</b>{' '}
+					  (Ăn: {Number(ccConfig.phu_cap_ngay_an || 0).toLocaleString('vi-VN')}đ/ngày • KS:{' '}
+					  {Number(ccConfig.phu_cap_dem_ks || 0).toLocaleString('vi-VN')}đ/đêm)
+					</div>
+					<div className="grid grid-cols-2 gap-2">
+					  <div>
+						<label className="block text-emerald-300 mb-1">Số ngày ăn</label>
+						<input
+						  type="number"
+						  min="0"
+						  value={ccForm.so_ngay_an}
+						  onChange={(e) => setCcForm({ ...ccForm, so_ngay_an: Number(e.target.value) || 0 })}
+						  className="w-full h-8 px-2 bg-slate-900 border border-emerald-700/60 rounded text-white"
+						/>
+					  </div>
+					  <div>
+						<label className="block text-emerald-300 mb-1">Số đêm KS</label>
+						<input
+						  type="number"
+						  min="0"
+						  value={ccForm.so_dem_ks}
+						  onChange={(e) => setCcForm({ ...ccForm, so_dem_ks: Number(e.target.value) || 0 })}
+						  className="w-full h-8 px-2 bg-slate-900 border border-emerald-700/60 rounded text-white"
+						/>
+					  </div>
+					</div>
+				  </div>
+				)}
+
+				{ccForm.is_hotro_khac && (
+				  <div className="p-2.5 rounded-lg bg-sky-950/40 border border-sky-800/50 grid grid-cols-2 gap-2">
+					<div>
+					  <label className="block text-sky-300 mb-1">Số thợ phụ</label>
+					  <input
+						type="number"
+						min="1"
+						value={ccForm.so_nguoi_di_cung}
+						onChange={(e) =>
+						  setCcForm({ ...ccForm, so_nguoi_di_cung: Number(e.target.value) || 0 })
+						}
+						className="w-full h-8 px-2 bg-slate-900 border border-sky-700/60 rounded text-white"
+					  />
+					</div>
+					<div>
+					  <label className="block text-sky-300 mb-1">Phí phát sinh (đ)</label>
+					  <input
+						type="number"
+						min="0"
+						step="10000"
+						value={ccForm.phu_phi_phat_sinh}
+						onChange={(e) =>
+						  setCcForm({ ...ccForm, phu_phi_phat_sinh: Number(e.target.value) || 0 })
+						}
+						className="w-full h-8 px-2 bg-slate-900 border border-sky-700/60 rounded text-white"
+					  />
+					</div>
+				  </div>
+				)}
+
+				{ccForm.is_ngoai_gio && (
+				  <div className="p-2.5 rounded-lg bg-amber-950/40 border border-amber-800/50">
+					<label className="block text-amber-300 mb-1">Tiền ngoài giờ (VNĐ)</label>
+					<input
+					  type="number"
+					  min="0"
+					  step="10000"
+					  value={ccForm.gia_thuong_luong}
+					  onChange={(e) =>
+						setCcForm({ ...ccForm, gia_thuong_luong: Number(e.target.value) || 0 })
+					  }
+					  className="w-full h-8 px-2 bg-slate-900 border border-amber-700/60 rounded text-white"
+					/>
+				  </div>
+				)}
+
+				<div>
+				  <label className="block text-slate-300 font-semibold mb-1">
+					Ảnh hóa đơn / bàn giao * ({ccFiles.length} ảnh)
+				  </label>
+				  <input
+					type="file"
+					accept="image/*"
+					multiple
+					onChange={(e) => setCcFiles(Array.from(e.target.files || []))}
+					className="w-full text-slate-300 file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-sky-600 file:text-white file:font-semibold"
+				  />
+				</div>
+
+				<div>
+				  <label className="block text-slate-300 font-semibold mb-1">
+					Địa chỉ giao hàng / Ghi chú kỹ thuật *
+				  </label>
+				  <textarea
+					rows={2}
+					required
+					value={ccForm.noi_dung}
+					onChange={(e) => setCcForm({ ...ccForm, noi_dung: e.target.value })}
+					className="w-full p-2 bg-slate-900 border border-slate-700 rounded text-white focus:border-sky-500 outline-none"
+				  />
+				</div>
+
+				<div className="pt-2 border-t border-slate-700 flex justify-end gap-2">
+				  <button
+					type="button"
+					disabled={ccSubmitting}
+					onClick={() => setCcModalOrder(null)}
+					className="px-3 h-8 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold"
+				  >
+					Đóng
+				  </button>
+				  <button
+					type="submit"
+					disabled={ccSubmitting}
+					className="px-4 h-8 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold flex items-center gap-1.5"
+				  >
+					<i className={`fa-solid ${ccSubmitting ? 'fa-spinner animate-spin' : 'fa-paper-plane'}`}></i>
+					<span>{ccSubmitting ? 'Đang gửi...' : 'Gửi duyệt chấm công'}</span>
+				  </button>
+				</div>
+			  </form>
+			</div>
+		  </div>
+		)}
     </div>
   );
+  
 }
+
 
 const root = ReactDOM.createRoot(document.getElementById('root'));
 root.render(<ReceptionApp />);

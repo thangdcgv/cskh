@@ -536,9 +536,108 @@ function ReceptionApp() {
 	};
 
 	// 3. State cho Modal Chấm công
+	// Helper bóc tách Số Hóa Đơn từ tiêu đề công việc trên Base (VD: "GHLĐ - HĐ 12345 - Anh Nam")
+	// Helper bóc tách Số Hóa Đơn cố định dạng HD + dãy số (VD: "HD038906 L8050 GHLD" -> "HD038906")
+	const extractInvoiceCode = (r) => {
+	  if (!r) return '';
+	  const sources = [r.invoice_code, r.task_name, r.title, r.job_title, r.job_name, r.note].filter(Boolean);
+	  for (const raw of sources) {
+		const match = String(raw).match(/\bHD\s*(\d+)\b/i);
+		if (match && match[1]) {
+		  return `HD${match[1]}`;
+		}
+	  }
+	  return '';
+	};
+
+	// Helper trích xuất toàn bộ URL ảnh từ đơn / payload Base.vn
+	const extractOrderPayloadImages = (r) => {
+	  if (!r) return [];
+	  const found = [];
+	  const seen = new Set();
+
+	  const isLikelyImageUrl = (url, keyHint = '') => {
+		const clean = String(url || '').trim();
+		if (!/^https?:\/\//i.test(clean)) return false;
+		const lower = clean.toLowerCase().split('?')[0];
+		if (/\.(pdf|doc|docx|xls|xlsx|csv|zip|rar|txt)$/i.test(lower)) return false;
+		if (/\.(jpg|jpeg|png|webp|gif|bmp|heic|heif)$/i.test(lower)) return true;
+		if (/(basecdn\.net|supabase\.co\/storage|cloudinary|imgur|googleusercontent)/i.test(clean)) return true;
+		if (/(image|img|photo|attach|file|thumb|media|hinh|anh)/i.test(keyHint)) return true;
+		return false;
+	  };
+
+	  const addImage = (url, thumb = '', name = '', field = '') => {
+		const cleanUrl = String(url || '').trim();
+		if (!cleanUrl || seen.has(cleanUrl)) return;
+		seen.add(cleanUrl);
+		found.push({
+		  url: cleanUrl,
+		  thumb: String(thumb || cleanUrl).trim(),
+		  name: String(name || `Ảnh #${found.length + 1}`).trim(),
+		  field: String(field || '').trim(),
+		});
+	  };
+
+	  const walk = (node, keyHint = '', depth = 0) => {
+		if (!node || depth > 5) return;
+
+		if (typeof node === 'string') {
+		  const trimmed = node.trim();
+		  if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+			try {
+			  walk(JSON.parse(trimmed), keyHint, depth + 1);
+			  return;
+			} catch {}
+		  }
+		  const urls = trimmed.match(/https?:\/\/[^\s"'<>\]),]+/gi) || [];
+		  urls.forEach((u) => {
+			if (isLikelyImageUrl(u, keyHint)) addImage(u);
+		  });
+		  return;
+		}
+
+		if (Array.isArray(node)) {
+		  node.forEach((item) => walk(item, keyHint, depth + 1));
+		  return;
+		}
+
+		if (typeof node === 'object') {
+		  const directUrl = node.url || node.image_url || node.file_url || node.src || node.link || node.download_url;
+		  if (typeof directUrl === 'string' && isLikelyImageUrl(directUrl, keyHint)) {
+			addImage(
+			  directUrl,
+			  node.thumb || node.thumbnail || node.thumb_url || directUrl,
+			  node.name || node.filename || node.title || '',
+			  node.field || ''
+			);
+		  }
+		  Object.entries(node).forEach(([k, v]) => {
+			if (['url', 'image_url', 'file_url', 'src', 'link', 'download_url', 'thumb', 'thumbnail'].includes(k)) return;
+			walk(v, `${keyHint} ${k}`, depth + 1);
+		  });
+		}
+	  };
+
+	  const priorityKeys = [
+		'images', 'image_urls', 'photo_urls', 'attachments', 'files',
+		'proof_images', 'completion_images', 'media',
+		'payload', 'raw_payload', 'webhook_payload', 'base_payload', 'custom_fields', 'cf', 'meta', 'data'
+	  ];
+	  priorityKeys.forEach((k) => {
+		if (r[k] !== undefined && r[k] !== null) walk(r[k], k, 0);
+	  });
+
+	  return found;
+	};
+
+	// State cho Modal Chấm công
 	const [ccModalOrder, setCcModalOrder] = React.useState(null);
 	const [ccSubmitting, setCcSubmitting] = React.useState(false);
 	const [ccFiles, setCcFiles] = React.useState([]);
+	const [ccPayloadImages, setCcPayloadImages] = React.useState([]);
+	const [selectedPayloadUrls, setSelectedPayloadUrls] = React.useState([]);
+	const [ccInvoiceAutoDetected, setCcInvoiceAutoDetected] = React.useState(false);
 	const [ccForm, setCcForm] = React.useState({
 	  so_hoa_don: '',
 	  quang_duong: '',
@@ -560,9 +659,9 @@ function ReceptionApp() {
 	  if (String(r?.status || '').toLowerCase() !== 'completed') {
 		return showToast('⚠️ Chỉ được chấm công khi đơn lắp đặt đã hoàn thành!', 'error');
 	  }
-	  const autoHd = String(r.invoice_code || r.base_job_id || '')
-		.trim()
-		.toUpperCase();
+
+	  const extractedHd = extractInvoiceCode(r);
+	  const payloadImgs = extractOrderPayloadImages(r);
 	  const warrantyCount = Array.isArray(r.warranty_records) ? r.warranty_records.length : 0;
 	  const autoNote = [
 		r.address ? r.address.trim() : '',
@@ -572,8 +671,13 @@ function ReceptionApp() {
 		.filter(Boolean)
 		.join(' - ');
 
+	  setCcInvoiceAutoDetected(Boolean(extractedHd));
+	  setCcPayloadImages(payloadImgs);
+	  setSelectedPayloadUrls(payloadImgs.map((img) => img.url));
+	  setCcFiles([]);
+
 	  setCcForm({
-		so_hoa_don: autoHd,
+		so_hoa_don: extractedHd,
 		quang_duong: '',
 		combo_may_lon: 0,
 		combo_may_nho: Math.max(1, warrantyCount),
@@ -588,7 +692,6 @@ function ReceptionApp() {
 		gia_thuong_luong: Number(ccConfig.phu_cap_ngoai_gio || 200000),
 		noi_dung: autoNote,
 	  });
-	  setCcFiles([]);
 	  setCcModalOrder(r);
 	};
   //end helper
@@ -3392,16 +3495,21 @@ function ReceptionApp() {
 			  if (e.target === e.currentTarget && !ccSubmitting) setCcModalOrder(null);
 			}}
 		  >
-			<div className="w-full max-w-md bg-[#0e1424] border border-sky-500/40 rounded-xl shadow-2xl overflow-hidden text-slate-100">
-			  <div className="px-4 py-3 bg-slate-800/90 border-b border-slate-700 flex items-center justify-between">
-				<div className="flex items-center gap-2">
-				  <i className="fa-solid fa-clipboard-check text-sky-400"></i>
-				  <h3 className="text-sm font-bold text-white">Chấm công lắp đặt (GHLĐ)</h3>
+			<div className="w-full max-w-lg bg-[#0e1424] border border-sky-500/40 rounded-xl shadow-2xl overflow-hidden text-slate-100 flex flex-col max-h-[90vh]">
+			  <div className="px-4 py-3 bg-slate-800/90 border-b border-slate-700 flex items-center justify-between shrink-0">
+				<div className="flex items-center gap-2 min-w-0">
+				  <i className="fa-solid fa-clipboard-check text-sky-400 shrink-0"></i>
+				  <div className="min-w-0">
+					<h3 className="text-sm font-bold text-white truncate">Chấm công lắp đặt (GHLĐ)</h3>
+					{ccModalOrder.task_name && (
+					  <p className="text-[11px] text-slate-400 truncate">{ccModalOrder.task_name}</p>
+					)}
+				  </div>
 				</div>
 				<button
 				  type="button"
 				  onClick={() => !ccSubmitting && setCcModalOrder(null)}
-				  className="text-slate-400 hover:text-white text-sm"
+				  className="w-7 h-7 rounded-lg bg-slate-700/70 hover:bg-slate-600 text-slate-300 hover:text-white flex items-center justify-center text-xs shrink-0"
 				>
 				  <i className="fa-solid fa-xmark"></i>
 				</button>
@@ -3410,7 +3518,8 @@ function ReceptionApp() {
 			  <form
 				onSubmit={async (e) => {
 				  e.preventDefault();
-				  if (!ccFiles.length) {
+				  const totalImages = selectedPayloadUrls.length + ccFiles.length;
+				  if (totalImages === 0) {
 					return showToast('⚠️ Vui lòng chọn ít nhất 1 ảnh hóa đơn / bàn giao!', 'error');
 				  }
 				  setCcSubmitting(true);
@@ -3462,6 +3571,8 @@ function ReceptionApp() {
 					fd.append('is_ngoai_gio', String(ccForm.is_ngoai_gio));
 					fd.append('gia_thuong_luong', String(ccForm.gia_thuong_luong || 0));
 					fd.append('noi_dung', ccForm.noi_dung.trim());
+					fd.append('selected_image_urls', JSON.stringify(selectedPayloadUrls));
+					selectedPayloadUrls.forEach((url) => fd.append('image_urls', url));
 
 					const compressed = await Promise.all(ccFiles.map((f) => compressImg(f)));
 					compressed.forEach((f) => fd.append('files', f));
@@ -3477,7 +3588,7 @@ function ReceptionApp() {
 						item.id === ccModalOrder.id
 						  ? {
 							  ...item,
-							  invoice_code: item.invoice_code || data.record?.so_hoa_don || item.invoice_code,
+							  invoice_code: item.invoice_code || data.record?.so_hoa_don || ccForm.so_hoa_don.trim(),
 							  cham_cong_record: data.record,
 							}
 						  : item
@@ -3491,219 +3602,365 @@ function ReceptionApp() {
 					setCcSubmitting(false);
 				  }
 				}}
-				className="p-4 space-y-3 max-h-[82vh] overflow-y-auto text-xs"
+				className="flex-1 flex flex-col min-h-0 text-xs"
 			  >
-				<div className="grid grid-cols-2 gap-2.5">
-				  <div>
-					<label className="block text-slate-300 font-semibold mb-1">Số hóa đơn *</label>
-					<input
-					  type="text"
-					  required
-					  value={ccForm.so_hoa_don}
-					  onChange={(e) =>
-						setCcForm({ ...ccForm, so_hoa_don: e.target.value.toUpperCase().replace(/\s+/g, '') })
-					  }
-					  placeholder="VD: 12345"
-					  className="w-full h-8 px-2.5 bg-slate-900 border border-slate-700 rounded text-white font-semibold uppercase focus:border-sky-500 outline-none"
-					/>
-				  </div>
-				  <div>
-					<label className="block text-slate-300 font-semibold mb-1">Quãng đường (KM) *</label>
-					<input
-					  type="number"
-					  step="0.1"
-					  min="0"
-					  required={!ccForm.is_di_tinh}
-					  value={ccForm.quang_duong}
-					  onChange={(e) => setCcForm({ ...ccForm, quang_duong: e.target.value })}
-					  placeholder="Nhập số KM"
-					  className="w-full h-8 px-2.5 bg-slate-900 border border-slate-700 rounded text-white focus:border-sky-500 outline-none"
-					/>
-				  </div>
-				</div>
-
-				{/* Số lượng máy */}
-				<div className="grid grid-cols-3 gap-2">
-				  <div>
-					<label className="block text-slate-400 mb-1">Máy lớn</label>
-					<input
-					  type="number"
-					  min="0"
-					  value={ccForm.combo_may_lon}
-					  onChange={(e) => setCcForm({ ...ccForm, combo_may_lon: Number(e.target.value) || 0 })}
-					  className="w-full h-8 px-2 bg-slate-900 border border-slate-700 rounded text-white text-center font-bold focus:border-sky-500 outline-none"
-					/>
-				  </div>
-				  <div>
-					<label className="block text-slate-400 mb-1">Máy nhỏ</label>
-					<input
-					  type="number"
-					  min="0"
-					  value={ccForm.combo_may_nho}
-					  onChange={(e) => setCcForm({ ...ccForm, combo_may_nho: Number(e.target.value) || 0 })}
-					  className="w-full h-8 px-2 bg-slate-900 border border-slate-700 rounded text-white text-center font-bold focus:border-sky-500 outline-none"
-					/>
-				  </div>
-				  <div>
-					<label className="block text-slate-400 mb-1">Máy ép (&gt;40x60)</label>
-					<input
-					  type="number"
-					  min="0"
-					  value={ccForm.combo_may_ep}
-					  onChange={(e) => setCcForm({ ...ccForm, combo_may_ep: Number(e.target.value) || 0 })}
-					  className="w-full h-8 px-2 bg-slate-900 border border-slate-700 rounded text-white text-center font-bold focus:border-sky-500 outline-none"
-					/>
-				  </div>
-				</div>
-
-				{/* Tùy chọn công việc */}
-				<div className="flex flex-wrap gap-4 pt-1">
-				  <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-200">
-					<input
-					  type="checkbox"
-					  checked={ccForm.is_di_tinh}
-					  onChange={(e) => setCcForm({ ...ccForm, is_di_tinh: e.target.checked })}
-					  className="rounded border-slate-600 bg-slate-800 accent-sky-500"
-					/>
-					<span>Đi tỉnh</span>
-				  </label>
-				  <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-200">
-					<input
-					  type="checkbox"
-					  checked={ccForm.is_ngoai_gio}
-					  onChange={(e) => setCcForm({ ...ccForm, is_ngoai_gio: e.target.checked })}
-					  className="rounded border-slate-600 bg-slate-800 accent-sky-500"
-					/>
-					<span>Ngoài giờ</span>
-				  </label>
-				  <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-200">
-					<input
-					  type="checkbox"
-					  checked={ccForm.is_hotro_khac}
-					  onChange={(e) => setCcForm({ ...ccForm, is_hotro_khac: e.target.checked })}
-					  className="rounded border-slate-600 bg-slate-800 accent-sky-500"
-					/>
-					<span>Có thợ phụ</span>
-				  </label>
-				</div>
-
-				{ccForm.is_di_tinh && (
-				  <div className="p-2.5 rounded-lg bg-emerald-950/40 border border-emerald-800/50 space-y-2">
-					<div className="text-[11px] text-emerald-300">
-					  Phụ cấp đi tỉnh: <b>{Number(ccConfig.phu_cap_di_tinh || 0).toLocaleString('vi-VN')}đ</b>{' '}
-					  (Ăn: {Number(ccConfig.phu_cap_ngay_an || 0).toLocaleString('vi-VN')}đ/ngày • KS:{' '}
-					  {Number(ccConfig.phu_cap_dem_ks || 0).toLocaleString('vi-VN')}đ/đêm)
-					</div>
-					<div className="grid grid-cols-2 gap-2">
-					  <div>
-						<label className="block text-emerald-300 mb-1">Số ngày ăn</label>
-						<input
-						  type="number"
-						  min="0"
-						  value={ccForm.so_ngay_an}
-						  onChange={(e) => setCcForm({ ...ccForm, so_ngay_an: Number(e.target.value) || 0 })}
-						  className="w-full h-8 px-2 bg-slate-900 border border-emerald-700/60 rounded text-white"
-						/>
-					  </div>
-					  <div>
-						<label className="block text-emerald-300 mb-1">Số đêm KS</label>
-						<input
-						  type="number"
-						  min="0"
-						  value={ccForm.so_dem_ks}
-						  onChange={(e) => setCcForm({ ...ccForm, so_dem_ks: Number(e.target.value) || 0 })}
-						  className="w-full h-8 px-2 bg-slate-900 border border-emerald-700/60 rounded text-white"
-						/>
-					  </div>
-					</div>
-				  </div>
-				)}
-
-				{ccForm.is_hotro_khac && (
-				  <div className="p-2.5 rounded-lg bg-sky-950/40 border border-sky-800/50 grid grid-cols-2 gap-2">
+				<div className="p-4 space-y-3.5 overflow-y-auto flex-1">
+				  {/* Số hóa đơn & Quãng đường */}
+				  <div className="grid grid-cols-2 gap-2.5">
 					<div>
-					  <label className="block text-sky-300 mb-1">Số thợ phụ</label>
+					  <div className="flex items-center justify-between mb-1">
+						<label className="text-slate-300 font-semibold">Số hóa đơn *</label>
+						{ccInvoiceAutoDetected && (
+						  <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-medium">
+							Tự tách Base
+						  </span>
+						)}
+					  </div>
 					  <input
-						type="number"
-						min="1"
-						value={ccForm.so_nguoi_di_cung}
-						onChange={(e) =>
-						  setCcForm({ ...ccForm, so_nguoi_di_cung: Number(e.target.value) || 0 })
-						}
-						className="w-full h-8 px-2 bg-slate-900 border border-sky-700/60 rounded text-white"
+						type="text"
+						required
+						value={ccForm.so_hoa_don}
+						onChange={(e) => {
+						  setCcInvoiceAutoDetected(false);
+						  setCcForm({ ...ccForm, so_hoa_don: e.target.value.toUpperCase().replace(/\s+/g, '') });
+						}}
+						placeholder="VD: HD12345"
+						className="w-full h-9 px-2.5 bg-slate-900 border border-slate-700 rounded-lg text-white font-mono font-bold uppercase focus:border-sky-500 outline-none"
 					  />
 					</div>
 					<div>
-					  <label className="block text-sky-300 mb-1">Phí phát sinh (đ)</label>
+					  <label className="block text-slate-300 font-semibold mb-1">Quãng đường (KM) *</label>
+					  <input
+						type="number"
+						step="0.1"
+						min="0"
+						required={!ccForm.is_di_tinh}
+						value={ccForm.quang_duong}
+						onChange={(e) => setCcForm({ ...ccForm, quang_duong: e.target.value })}
+						placeholder="Nhập số KM"
+						className="w-full h-9 px-2.5 bg-slate-900 border border-slate-700 rounded-lg text-white font-mono focus:border-sky-500 outline-none"
+					  />
+					</div>
+				  </div>
+
+				  {/* Số lượng máy */}
+				  <div className="grid grid-cols-3 gap-2">
+					<div>
+					  <label className="block text-slate-400 mb-1">Máy lớn</label>
+					  <input
+						type="number"
+						min="0"
+						value={ccForm.combo_may_lon}
+						onChange={(e) => setCcForm({ ...ccForm, combo_may_lon: Number(e.target.value) || 0 })}
+						className="w-full h-9 px-2 bg-slate-900 border border-slate-700 rounded-lg text-white text-center font-bold focus:border-sky-500 outline-none"
+					  />
+					</div>
+					<div>
+					  <label className="block text-slate-400 mb-1">Máy nhỏ</label>
+					  <input
+						type="number"
+						min="0"
+						value={ccForm.combo_may_nho}
+						onChange={(e) => setCcForm({ ...ccForm, combo_may_nho: Number(e.target.value) || 0 })}
+						className="w-full h-9 px-2 bg-slate-900 border border-slate-700 rounded-lg text-white text-center font-bold focus:border-sky-500 outline-none"
+					  />
+					</div>
+					<div>
+					  <label className="block text-slate-400 mb-1">Máy ép (&gt;40x60)</label>
+					  <input
+						type="number"
+						min="0"
+						value={ccForm.combo_may_ep}
+						onChange={(e) => setCcForm({ ...ccForm, combo_may_ep: Number(e.target.value) || 0 })}
+						className="w-full h-9 px-2 bg-slate-900 border border-slate-700 rounded-lg text-white text-center font-bold focus:border-sky-500 outline-none"
+					  />
+					</div>
+				  </div>
+
+				  {/* Tùy chọn công việc - Grid 3 cột đều nhau */}
+				  <div>
+					<label className="block text-slate-400 mb-1.5">Phụ cấp & Điều kiện làm việc</label>
+					<div className="grid grid-cols-3 gap-2">
+					  <button
+						type="button"
+						onClick={() => setCcForm({ ...ccForm, is_di_tinh: !ccForm.is_di_tinh })}
+						className={`h-9 px-2.5 rounded-lg border flex items-center gap-2 font-semibold transition-all select-none ${
+						  ccForm.is_di_tinh
+							? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-300'
+							: 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+						}`}
+					  >
+						<span className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+						  ccForm.is_di_tinh
+							? 'bg-emerald-500 border-emerald-400 text-slate-950'
+							: 'bg-slate-800 border-slate-600 text-transparent'
+						}`}>
+						  <i className="fa-solid fa-check text-[10px]"></i>
+						</span>
+						<span className="truncate">Đi tỉnh</span>
+					  </button>
+
+					  <button
+						type="button"
+						onClick={() => setCcForm({ ...ccForm, is_ngoai_gio: !ccForm.is_ngoai_gio })}
+						className={`h-9 px-2.5 rounded-lg border flex items-center gap-2 font-semibold transition-all select-none ${
+						  ccForm.is_ngoai_gio
+							? 'bg-amber-500/15 border-amber-500/60 text-amber-300'
+							: 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+						}`}
+					  >
+						<span className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+						  ccForm.is_ngoai_gio
+							? 'bg-amber-500 border-amber-400 text-slate-950'
+							: 'bg-slate-800 border-slate-600 text-transparent'
+						}`}>
+						  <i className="fa-solid fa-check text-[10px]"></i>
+						</span>
+						<span className="truncate">Ngoài giờ</span>
+					  </button>
+
+					  <button
+						type="button"
+						onClick={() => setCcForm({ ...ccForm, is_hotro_khac: !ccForm.is_hotro_khac })}
+						className={`h-9 px-2.5 rounded-lg border flex items-center gap-2 font-semibold transition-all select-none ${
+						  ccForm.is_hotro_khac
+							? 'bg-sky-500/15 border-sky-500/60 text-sky-300'
+							: 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+						}`}
+					  >
+						<span className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+						  ccForm.is_hotro_khac
+							? 'bg-sky-500 border-sky-400 text-slate-950'
+							: 'bg-slate-800 border-slate-600 text-transparent'
+						}`}>
+						  <i className="fa-solid fa-check text-[10px]"></i>
+						</span>
+						<span className="truncate">Có thợ phụ</span>
+					  </button>
+					</div>
+				  </div>
+
+				  {ccForm.is_di_tinh && (
+					<div className="p-2.5 rounded-lg bg-emerald-950/40 border border-emerald-800/50 space-y-2">
+					  <div className="text-[11px] text-emerald-300">
+						Phụ cấp đi tỉnh: <b>{Number(ccConfig.phu_cap_di_tinh || 0).toLocaleString('vi-VN')}đ</b>{' '}
+						(Ăn: {Number(ccConfig.phu_cap_ngay_an || 0).toLocaleString('vi-VN')}đ/ngày • KS:{' '}
+						{Number(ccConfig.phu_cap_dem_ks || 0).toLocaleString('vi-VN')}đ/đêm)
+					  </div>
+					  <div className="grid grid-cols-2 gap-2">
+						<div>
+						  <label className="block text-emerald-300 mb-1">Số ngày ăn</label>
+						  <input
+							type="number"
+							min="0"
+							value={ccForm.so_ngay_an}
+							onChange={(e) => setCcForm({ ...ccForm, so_ngay_an: Number(e.target.value) || 0 })}
+							className="w-full h-8 px-2 bg-slate-900 border border-emerald-700/60 rounded text-white"
+						  />
+						</div>
+						<div>
+						  <label className="block text-emerald-300 mb-1">Số đêm KS</label>
+						  <input
+							type="number"
+							min="0"
+							value={ccForm.so_dem_ks}
+							onChange={(e) => setCcForm({ ...ccForm, so_dem_ks: Number(e.target.value) || 0 })}
+							className="w-full h-8 px-2 bg-slate-900 border border-emerald-700/60 rounded text-white"
+						  />
+						</div>
+					  </div>
+					</div>
+				  )}
+
+				  {ccForm.is_hotro_khac && (
+					<div className="p-2.5 rounded-lg bg-sky-950/40 border border-sky-800/50 grid grid-cols-2 gap-2">
+					  <div>
+						<label className="block text-sky-300 mb-1">Số thợ phụ</label>
+						<input
+						  type="number"
+						  min="1"
+						  value={ccForm.so_nguoi_di_cung}
+						  onChange={(e) =>
+							setCcForm({ ...ccForm, so_nguoi_di_cung: Number(e.target.value) || 0 })
+						  }
+						  className="w-full h-8 px-2 bg-slate-900 border border-sky-700/60 rounded text-white"
+						/>
+					  </div>
+					  <div>
+						<label className="block text-sky-300 mb-1">Phí phát sinh (đ)</label>
+						<input
+						  type="number"
+						  min="0"
+						  step="10000"
+						  value={ccForm.phu_phi_phat_sinh}
+						  onChange={(e) =>
+							setCcForm({ ...ccForm, phu_phi_phat_sinh: Number(e.target.value) || 0 })
+						  }
+						  className="w-full h-8 px-2 bg-slate-900 border border-sky-700/60 rounded text-white"
+						/>
+					  </div>
+					</div>
+				  )}
+
+				  {ccForm.is_ngoai_gio && (
+					<div className="p-2.5 rounded-lg bg-amber-950/40 border border-amber-800/50">
+					  <label className="block text-amber-300 mb-1">Tiền ngoài giờ (VNĐ)</label>
 					  <input
 						type="number"
 						min="0"
 						step="10000"
-						value={ccForm.phu_phi_phat_sinh}
+						value={ccForm.gia_thuong_luong}
 						onChange={(e) =>
-						  setCcForm({ ...ccForm, phu_phi_phat_sinh: Number(e.target.value) || 0 })
+						  setCcForm({ ...ccForm, gia_thuong_luong: Number(e.target.value) || 0 })
 						}
-						className="w-full h-8 px-2 bg-slate-900 border border-sky-700/60 rounded text-white"
+						className="w-full h-8 px-2 bg-slate-900 border border-amber-700/60 rounded text-white"
 					  />
 					</div>
-				  </div>
-				)}
+				  )}
 
-				{ccForm.is_ngoai_gio && (
-				  <div className="p-2.5 rounded-lg bg-amber-950/40 border border-amber-800/50">
-					<label className="block text-amber-300 mb-1">Tiền ngoài giờ (VNĐ)</label>
-					<input
-					  type="number"
-					  min="0"
-					  step="10000"
-					  value={ccForm.gia_thuong_luong}
-					  onChange={(e) =>
-						setCcForm({ ...ccForm, gia_thuong_luong: Number(e.target.value) || 0 })
-					  }
-					  className="w-full h-8 px-2 bg-slate-900 border border-amber-700/60 rounded text-white"
+				  {/* Kho ảnh hóa đơn / bàn giao từ Base payload + Upload bổ sung */}
+				  <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-700/80 space-y-2.5">
+					<div className="flex items-center justify-between gap-2">
+					  <label className="text-slate-200 font-semibold flex items-center gap-1.5">
+						<i className="fa-solid fa-images text-sky-400"></i>
+						<span>
+						  Ảnh hóa đơn / bàn giao * ({selectedPayloadUrls.length + ccFiles.length} ảnh đã chọn)
+						</span>
+					  </label>
+					  {ccPayloadImages.length > 0 && (
+						<button
+						  type="button"
+						  onClick={() =>
+							setSelectedPayloadUrls(
+							  selectedPayloadUrls.length === ccPayloadImages.length
+								? []
+								: ccPayloadImages.map((img) => img.url)
+							)
+						  }
+						  className="text-[11px] text-sky-400 hover:underline font-semibold shrink-0"
+						>
+						  {selectedPayloadUrls.length === ccPayloadImages.length ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}
+						</button>
+					  )}
+					</div>
+
+					{ccPayloadImages.length > 0 ? (
+					  <div className="grid grid-cols-3 gap-2">
+						{ccPayloadImages.map((img, idx) => {
+						  const isSelected = selectedPayloadUrls.includes(img.url);
+						  return (
+							<div
+							  key={`${img.url}_${idx}`}
+							  onClick={() =>
+								setSelectedPayloadUrls((prev) =>
+								  prev.includes(img.url)
+									? prev.filter((u) => u !== img.url)
+									: [...prev, img.url]
+								)
+							  }
+							  className={`relative group aspect-square rounded-lg overflow-hidden border-2 cursor-pointer transition-all bg-slate-950 ${
+								isSelected
+								  ? 'border-sky-400 ring-2 ring-sky-500/30 opacity-100'
+								  : 'border-slate-700/80 opacity-55 hover:opacity-85'
+							  }`}
+							>
+							  <img
+								src={img.thumb || img.url}
+								alt={img.name}
+								loading="lazy"
+								className="w-full h-full object-cover"
+							  />
+							  <div
+								className={`absolute top-1.5 right-1.5 w-5 h-5 rounded-md flex items-center justify-center border shadow transition-colors ${
+								  isSelected
+									? 'bg-sky-500 border-sky-300 text-slate-950'
+									: 'bg-slate-900/80 border-slate-500 text-transparent'
+								}`}
+							  >
+								<i className="fa-solid fa-check text-[10px]"></i>
+							  </div>
+							  <a
+								href={img.url}
+								target="_blank"
+								rel="noopener noreferrer"
+								onClick={(e) => e.stopPropagation()}
+								title="Xem ảnh gốc"
+								className="absolute bottom-1.5 left-1.5 w-6 h-6 rounded bg-black/70 hover:bg-black text-white flex items-center justify-center text-[10px] opacity-85 hover:opacity-100"
+							  >
+								<i className="fa-solid fa-up-right-and-down-left-from-center"></i>
+							  </a>
+
+							  {/* Nhãn phân loại nguồn ảnh từ Base (góc dưới bên phải) */}
+							  {img.field && (
+								<span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/75 border border-white/10 text-[9px] font-bold text-sky-300 pointer-events-none">
+								  {img.field.includes('hoa_don')
+									? 'Hóa đơn'
+									: img.field.includes('seri')
+									? 'Seri/VT'
+									: 'Base'}
+								</span>
+							  )}
+							</div>
+						  );
+						})}
+					  </div>
+					) : (
+					  <div className="text-[11px] text-amber-300/90 bg-amber-950/30 border border-amber-800/40 rounded-md px-2.5 py-1.5">
+						Đơn này chưa có ảnh đính kèm trong payload Base, vui lòng tải ảnh lên bên dưới.
+					  </div>
+					)}
+
+					<div className="pt-1 border-t border-slate-800 flex items-center justify-between gap-2">
+					  <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-semibold cursor-pointer transition">
+						<i className="fa-solid fa-cloud-arrow-up text-sky-400"></i>
+						<span>+ Tải thêm ảnh ngoài ({ccFiles.length})</span>
+						<input
+						  type="file"
+						  accept="image/*"
+						  multiple
+						  onChange={(e) => setCcFiles(Array.from(e.target.files || []))}
+						  className="hidden"
+						/>
+					  </label>
+					  {ccFiles.length > 0 && (
+						<button
+						  type="button"
+						  onClick={() => setCcFiles([])}
+						  className="text-[11px] text-rose-400 hover:underline font-semibold"
+						>
+						  Xóa ảnh tải thêm
+						</button>
+					  )}
+					</div>
+				  </div>
+
+				  <div>
+					<label className="block text-slate-300 font-semibold mb-1">
+					  Địa chỉ giao hàng / Ghi chú kỹ thuật *
+					</label>
+					<textarea
+					  rows={2}
+					  required
+					  value={ccForm.noi_dung}
+					  onChange={(e) => setCcForm({ ...ccForm, noi_dung: e.target.value })}
+					  className="w-full p-2 bg-slate-900 border border-slate-700 rounded-lg text-white focus:border-sky-500 outline-none"
 					/>
 				  </div>
-				)}
-
-				<div>
-				  <label className="block text-slate-300 font-semibold mb-1">
-					Ảnh hóa đơn / bàn giao * ({ccFiles.length} ảnh)
-				  </label>
-				  <input
-					type="file"
-					accept="image/*"
-					multiple
-					onChange={(e) => setCcFiles(Array.from(e.target.files || []))}
-					className="w-full text-slate-300 file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-sky-600 file:text-white file:font-semibold"
-				  />
 				</div>
 
-				<div>
-				  <label className="block text-slate-300 font-semibold mb-1">
-					Địa chỉ giao hàng / Ghi chú kỹ thuật *
-				  </label>
-				  <textarea
-					rows={2}
-					required
-					value={ccForm.noi_dung}
-					onChange={(e) => setCcForm({ ...ccForm, noi_dung: e.target.value })}
-					className="w-full p-2 bg-slate-900 border border-slate-700 rounded text-white focus:border-sky-500 outline-none"
-				  />
-				</div>
-
-				<div className="pt-2 border-t border-slate-700 flex justify-end gap-2">
+				<div className="px-4 py-3 bg-slate-900/90 border-t border-slate-700 flex justify-end gap-2 shrink-0">
 				  <button
 					type="button"
 					disabled={ccSubmitting}
 					onClick={() => setCcModalOrder(null)}
-					className="px-3 h-8 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold"
+					className="px-3.5 h-8 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold"
 				  >
 					Đóng
 				  </button>
 				  <button
 					type="submit"
 					disabled={ccSubmitting}
-					className="px-4 h-8 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold flex items-center gap-1.5"
+					className="px-4 h-8 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold flex items-center gap-1.5"
 				  >
 					<i className={`fa-solid ${ccSubmitting ? 'fa-spinner animate-spin' : 'fa-paper-plane'}`}></i>
 					<span>{ccSubmitting ? 'Đang gửi...' : 'Gửi duyệt chấm công'}</span>

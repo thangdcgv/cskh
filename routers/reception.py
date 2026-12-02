@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import json
 import re
 import time
 import unicodedata
@@ -7,6 +8,7 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
+
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status, File, Form, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -1579,7 +1581,8 @@ async def create_installation_cham_cong(
     is_di_tinh: bool = Form(False),
     is_ngoai_gio: bool = Form(False),
     is_hotro_khac: bool = Form(False),
-    files: Optional[List[UploadFile]] = File(None),
+    files: List[UploadFile] = File(default=[]),
+    selected_image_urls: Optional[str] = Form(default="[]"),
 ):
     """Tạo phiếu chấm công lắp đặt (bảng cham_cong) trực tiếp từ đơn GHLĐ trong modal bảo hành."""
     dept_ascii = _to_ascii_sms(str(user.get("department") or "")).strip().upper()
@@ -1615,8 +1618,24 @@ async def create_installation_cham_cong(
     if is_hotro_khac and so_nguoi_di_cung <= 0:
         return JSONResponse(status_code=400, content={"success": False, "message": "Vui lòng nhập số lượng thợ phụ!"})
 
-    if not files or not any(f and f.filename for f in files):
-        return JSONResponse(status_code=400, content={"success": False, "message": "Vui lòng chụp/tải ít nhất 1 ảnh hóa đơn chứng từ!"})
+    # Parse danh sách URL ảnh đã chọn sẵn từ payload Base
+    parsed_selected_urls: List[str] = []
+    try:
+        raw_sel = json.loads(selected_image_urls or "[]")
+        if isinstance(raw_sel, list):
+            for u in raw_sel:
+                clean_u = str(u or "").strip()
+                if clean_u.startswith(("http://", "https://")) and clean_u not in parsed_selected_urls:
+                    parsed_selected_urls.append(clean_u)
+    except Exception:
+        parsed_selected_urls = []
+
+    has_uploaded_files = bool(files and any(f and f.filename for f in files))
+    if not parsed_selected_urls and not has_uploaded_files:
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "message": "Vui lòng chọn hoặc tải ít nhất 1 ảnh hóa đơn chứng từ!"},
+        )
 
     username = str(
         user.get("username") or user.get("so_dien_thoai") or user.get("email") or "").strip()
@@ -1671,6 +1690,8 @@ async def create_installation_cham_cong(
                 return {"error": (500, f"Lỗi tải ảnh '{fname}' lên kho lưu trữ!")}
             uploaded_urls.append(url)
 
+        final_image_urls = list(dict.fromkeys([*parsed_selected_urls, *uploaded_urls]))
+
         act_tho_phu = so_nguoi_di_cung if is_hotro_khac else 0
         act_ngay_an = so_ngay_an if is_di_tinh else 0
         act_dem_ks = so_dem_ks if is_di_tinh else 0
@@ -1723,7 +1744,7 @@ async def create_installation_cham_cong(
             "di_tinh_cost": costs["di_tinh_cost"],
             "tien_ngoai_gio": costs["tien_ngoai_gio"],
             "phu_phi_phat_sinh": costs["phu_phi_phat_sinh"],
-            "hinh_anh": ",".join(uploaded_urls),
+            "hinh_anh": ",".join(final_image_urls),
             "trang_thai": "Chờ duyệt",
             "ghi_chu_duyet": None,
         }

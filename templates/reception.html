@@ -9,16 +9,163 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 
 <style>
-.hide-scrollbar::-webkit-scrollbar { display: none; }
-.hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  /* =========================================================
+     1. TIỆN ÍCH CHUNG & BỐ CỤC KANBAN
+     ========================================================= */
+  .hide-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .hide-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
 
-.kanban-container {
-  display: flex;
-  overflow: auto;
-  gap: 1.25rem;
-  padding-bottom: 1rem;
-  height: 100%;
-}
+  .kanban-container {
+    display: flex;
+    overflow: auto;
+    gap: 1.25rem;
+    padding-bottom: 1rem;
+    height: 100%;
+  }
+
+  /* =========================================================
+     2. MODAL CHẤM CÔNG LẮP ĐẶT (GHLĐ)
+     ========================================================= */
+  /* Cụm chọn tùy chọn (Đi tỉnh, Ngoài giờ, Có thợ phụ) */
+  .cc-options-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin: 12px 0;
+  }
+  .cc-check-pill {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid var(--border-color, #2a3649);
+    border-radius: 8px;
+    background: var(--bg-input, #131c2e);
+    cursor: pointer;
+    user-select: none;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .cc-check-pill:has(input:checked) {
+    border-color: #0ea5e9;
+    background: rgba(14, 165, 233, 0.12);
+  }
+  .cc-check-pill input[type="checkbox"] {
+    width: 17px !important;
+    height: 17px !important;
+    min-width: 17px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    accent-color: #0ea5e9;
+    cursor: pointer;
+  }
+  .cc-check-pill span {
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.25;
+    white-space: nowrap;
+  }
+
+  /* Cụm tăng/giảm số lượng máy (- [0] +) */
+  .cc-machine-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .cc-stepper {
+    display: flex;
+    align-items: center;
+    border: 1px solid var(--border-color, #2a3649);
+    border-radius: 8px;
+    background: var(--bg-input, #131c2e);
+    overflow: hidden;
+    height: 38px;
+  }
+  .cc-stepper button {
+    width: 32px;
+    height: 100%;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font-size: 16px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .cc-stepper button:hover {
+    background: rgba(148, 163, 184, 0.14);
+  }
+  .cc-stepper input[type="number"] {
+    width: 100% !important;
+    height: 100% !important;
+    border: none !important;
+    border-left: 1px solid var(--border-color, #2a3649) !important;
+    border-right: 1px solid var(--border-color, #2a3649) !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    text-align: center !important;
+    padding: 0 !important;
+    font-weight: 600;
+    appearance: textfield;
+    -moz-appearance: textfield;
+  }
+  .cc-stepper input[type="number"]::-webkit-inner-spin-button,
+  .cc-stepper input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  /* Ô nhập KM có hậu tố đơn vị */
+  .cc-unit-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .cc-unit-wrap input {
+    padding-right: 38px !important;
+  }
+  .cc-unit-tag {
+    position: absolute;
+    right: 12px;
+    font-size: 12px;
+    font-weight: 600;
+    opacity: 0.65;
+    pointer-events: none;
+  }
+
+  /* Khung upload & lưới xem trước ảnh */
+  .cc-upload-box {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color, #2a3649);
+    border-radius: 8px;
+    background: var(--bg-input, #131c2e);
+  }
+  .cc-preview-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(68px, 1fr));
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .cc-preview-grid:empty {
+    display: none;
+  }
+
+  /* =========================================================
+     3. RESPONSIVE MOBILE
+     ========================================================= */
+  @media (max-width: 480px) {
+    .cc-options-grid,
+    .cc-machine-grid {
+      grid-template-columns: 1fr;
+    }
+  }
 </style>
 {% endblock %}
 
@@ -3496,6 +3643,7 @@ function ReceptionApp() {
 			}}
 		  >
 			<div className="w-full max-w-lg bg-[#0e1424] border border-sky-500/40 rounded-xl shadow-2xl overflow-hidden text-slate-100 flex flex-col max-h-[90vh]">
+			  {/* Header */}
 			  <div className="px-4 py-3 bg-slate-800/90 border-b border-slate-700 flex items-center justify-between shrink-0">
 				<div className="flex items-center gap-2 min-w-0">
 				  <i className="fa-solid fa-clipboard-check text-sky-400 shrink-0"></i>
@@ -3515,6 +3663,7 @@ function ReceptionApp() {
 				</button>
 			  </div>
 
+			  {/* Form */}
 			  <form
 				onSubmit={async (e) => {
 				  e.preventDefault();
@@ -3588,7 +3737,8 @@ function ReceptionApp() {
 						item.id === ccModalOrder.id
 						  ? {
 							  ...item,
-							  invoice_code: item.invoice_code || data.record?.so_hoa_don || ccForm.so_hoa_don.trim(),
+							  invoice_code:
+								item.invoice_code || data.record?.so_hoa_don || ccForm.so_hoa_don.trim(),
 							  cham_cong_record: data.record,
 							}
 						  : item
@@ -3605,13 +3755,13 @@ function ReceptionApp() {
 				className="flex-1 flex flex-col min-h-0 text-xs"
 			  >
 				<div className="p-4 space-y-3.5 overflow-y-auto flex-1">
-				  {/* Số hóa đơn & Quãng đường */}
+				  {/* Hàng 1: Số hóa đơn & Quãng đường */}
 				  <div className="grid grid-cols-2 gap-2.5">
 					<div>
-					  <div className="flex items-center justify-between mb-1">
+					  <div className="flex items-center justify-between gap-1 mb-1">
 						<label className="text-slate-300 font-semibold">Số hóa đơn *</label>
 						{ccInvoiceAutoDetected && (
-						  <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-medium">
+						  <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-medium leading-none">
 							Tự tách Base
 						  </span>
 						)}
@@ -3619,68 +3769,95 @@ function ReceptionApp() {
 					  <input
 						type="text"
 						required
+						spellCheck={false}
 						value={ccForm.so_hoa_don}
 						onChange={(e) => {
 						  setCcInvoiceAutoDetected(false);
-						  setCcForm({ ...ccForm, so_hoa_don: e.target.value.toUpperCase().replace(/\s+/g, '') });
+						  setCcForm({
+							...ccForm,
+							so_hoa_don: e.target.value.toUpperCase().replace(/\s+/g, ''),
+						  });
 						}}
 						placeholder="VD: HD12345"
 						className="w-full h-9 px-2.5 bg-slate-900 border border-slate-700 rounded-lg text-white font-mono font-bold uppercase focus:border-sky-500 outline-none"
 					  />
 					</div>
+
 					<div>
-					  <label className="block text-slate-300 font-semibold mb-1">Quãng đường (KM) *</label>
-					  <input
-						type="number"
-						step="0.1"
-						min="0"
-						required={!ccForm.is_di_tinh}
-						value={ccForm.quang_duong}
-						onChange={(e) => setCcForm({ ...ccForm, quang_duong: e.target.value })}
-						placeholder="Nhập số KM"
-						className="w-full h-9 px-2.5 bg-slate-900 border border-slate-700 rounded-lg text-white font-mono focus:border-sky-500 outline-none"
-					  />
+					  <label className="block text-slate-300 font-semibold mb-1">Quãng đường *</label>
+					  <div className="relative flex items-center">
+						<input
+						  type="number"
+						  step="0.1"
+						  min="0"
+						  required={!ccForm.is_di_tinh}
+						  value={ccForm.quang_duong}
+						  onChange={(e) => setCcForm({ ...ccForm, quang_duong: e.target.value })}
+						  placeholder="0"
+						  className="w-full h-9 pl-2.5 pr-9 bg-slate-900 border border-slate-700 rounded-lg text-white font-mono focus:border-sky-500 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+						/>
+						<span className="absolute right-2.5 text-[11px] font-semibold text-slate-400 pointer-events-none">
+						  km
+						</span>
+					  </div>
 					</div>
 				  </div>
 
-				  {/* Số lượng máy */}
-				  <div className="grid grid-cols-3 gap-2">
-					<div>
-					  <label className="block text-slate-400 mb-1">Máy lớn</label>
-					  <input
-						type="number"
-						min="0"
-						value={ccForm.combo_may_lon}
-						onChange={(e) => setCcForm({ ...ccForm, combo_may_lon: Number(e.target.value) || 0 })}
-						className="w-full h-9 px-2 bg-slate-900 border border-slate-700 rounded-lg text-white text-center font-bold focus:border-sky-500 outline-none"
-					  />
-					</div>
-					<div>
-					  <label className="block text-slate-400 mb-1">Máy nhỏ</label>
-					  <input
-						type="number"
-						min="0"
-						value={ccForm.combo_may_nho}
-						onChange={(e) => setCcForm({ ...ccForm, combo_may_nho: Number(e.target.value) || 0 })}
-						className="w-full h-9 px-2 bg-slate-900 border border-slate-700 rounded-lg text-white text-center font-bold focus:border-sky-500 outline-none"
-					  />
-					</div>
-					<div>
-					  <label className="block text-slate-400 mb-1">Máy ép (&gt;40x60)</label>
-					  <input
-						type="number"
-						min="0"
-						value={ccForm.combo_may_ep}
-						onChange={(e) => setCcForm({ ...ccForm, combo_may_ep: Number(e.target.value) || 0 })}
-						className="w-full h-9 px-2 bg-slate-900 border border-slate-700 rounded-lg text-white text-center font-bold focus:border-sky-500 outline-none"
-					  />
-					</div>
-				  </div>
-
-				  {/* Tùy chọn công việc - Grid 3 cột đều nhau */}
+				  {/* Hàng 2: Số lượng máy với nút tăng/giảm chạm nhanh */}
 				  <div>
-					<label className="block text-slate-400 mb-1.5">Phụ cấp & Điều kiện làm việc</label>
+					<label className="block text-slate-400 mb-1.5">Số lượng thiết bị lắp đặt</label>
 					<div className="grid grid-cols-3 gap-2">
+					  {[
+						{ key: 'combo_may_lon', label: 'Máy lớn' },
+						{ key: 'combo_may_nho', label: 'Máy nhỏ' },
+						{ key: 'combo_may_ep', label: 'Máy ép (>40×60)' },
+					  ].map(({ key, label }) => {
+						const val = Number(ccForm[key]) || 0;
+						return (
+						  <div key={key}>
+							<label className="block text-[11px] text-slate-300 mb-1 truncate" title={label}>
+							  {label}
+							</label>
+							<div className="flex items-center h-9 bg-slate-900 border border-slate-700 rounded-lg overflow-hidden focus-within:border-sky-500">
+							  <button
+								type="button"
+								onClick={() =>
+								  setCcForm({ ...ccForm, [key]: Math.max(0, val - 1) })
+								}
+								className="w-8 h-full flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 active:bg-slate-700 font-bold select-none shrink-0"
+							  >
+								−
+							  </button>
+							  <input
+								type="number"
+								min="0"
+								value={val}
+								onChange={(e) =>
+								  setCcForm({
+									...ccForm,
+									[key]: Math.max(0, Number(e.target.value) || 0),
+								  })
+								}
+								className="w-full h-full bg-transparent border-x border-slate-700 text-white text-center font-bold outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+							  />
+							  <button
+								type="button"
+								onClick={() => setCcForm({ ...ccForm, [key]: val + 1 })}
+								className="w-8 h-full flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 active:bg-slate-700 font-bold select-none shrink-0"
+							  >
+								+
+							  </button>
+							</div>
+						  </div>
+						);
+					  })}
+					</div>
+				  </div>
+
+				  {/* Hàng 3: Tùy chọn phụ cấp & điều kiện làm việc */}
+				  <div>
+					<label className="block text-slate-400 mb-1.5">Phụ cấp &amp; Điều kiện làm việc</label>
+					<div className="grid grid-cols-1 min-[400px]:grid-cols-3 gap-2">
 					  <button
 						type="button"
 						onClick={() => setCcForm({ ...ccForm, is_di_tinh: !ccForm.is_di_tinh })}
@@ -3690,11 +3867,13 @@ function ReceptionApp() {
 							: 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
 						}`}
 					  >
-						<span className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
-						  ccForm.is_di_tinh
-							? 'bg-emerald-500 border-emerald-400 text-slate-950'
-							: 'bg-slate-800 border-slate-600 text-transparent'
-						}`}>
+						<span
+						  className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+							ccForm.is_di_tinh
+							  ? 'bg-emerald-500 border-emerald-400 text-slate-950'
+							  : 'bg-slate-800 border-slate-600 text-transparent'
+						  }`}
+						>
 						  <i className="fa-solid fa-check text-[10px]"></i>
 						</span>
 						<span className="truncate">Đi tỉnh</span>
@@ -3709,11 +3888,13 @@ function ReceptionApp() {
 							: 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
 						}`}
 					  >
-						<span className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
-						  ccForm.is_ngoai_gio
-							? 'bg-amber-500 border-amber-400 text-slate-950'
-							: 'bg-slate-800 border-slate-600 text-transparent'
-						}`}>
+						<span
+						  className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+							ccForm.is_ngoai_gio
+							  ? 'bg-amber-500 border-amber-400 text-slate-950'
+							  : 'bg-slate-800 border-slate-600 text-transparent'
+						  }`}
+						>
 						  <i className="fa-solid fa-check text-[10px]"></i>
 						</span>
 						<span className="truncate">Ngoài giờ</span>
@@ -3728,11 +3909,13 @@ function ReceptionApp() {
 							: 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
 						}`}
 					  >
-						<span className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
-						  ccForm.is_hotro_khac
-							? 'bg-sky-500 border-sky-400 text-slate-950'
-							: 'bg-slate-800 border-slate-600 text-transparent'
-						}`}>
+						<span
+						  className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+							ccForm.is_hotro_khac
+							  ? 'bg-sky-500 border-sky-400 text-slate-950'
+							  : 'bg-slate-800 border-slate-600 text-transparent'
+						  }`}
+						>
 						  <i className="fa-solid fa-check text-[10px]"></i>
 						</span>
 						<span className="truncate">Có thợ phụ</span>
@@ -3740,11 +3923,13 @@ function ReceptionApp() {
 					</div>
 				  </div>
 
+				  {/* Chi tiết đi tỉnh */}
 				  {ccForm.is_di_tinh && (
 					<div className="p-2.5 rounded-lg bg-emerald-950/40 border border-emerald-800/50 space-y-2">
 					  <div className="text-[11px] text-emerald-300">
-						Phụ cấp đi tỉnh: <b>{Number(ccConfig.phu_cap_di_tinh || 0).toLocaleString('vi-VN')}đ</b>{' '}
-						(Ăn: {Number(ccConfig.phu_cap_ngay_an || 0).toLocaleString('vi-VN')}đ/ngày • KS:{' '}
+						Phụ cấp đi tỉnh:{' '}
+						<b>{Number(ccConfig.phu_cap_di_tinh || 0).toLocaleString('vi-VN')}đ</b> (Ăn:{' '}
+						{Number(ccConfig.phu_cap_ngay_an || 0).toLocaleString('vi-VN')}đ/ngày • KS:{' '}
 						{Number(ccConfig.phu_cap_dem_ks || 0).toLocaleString('vi-VN')}đ/đêm)
 					  </div>
 					  <div className="grid grid-cols-2 gap-2">
@@ -3754,8 +3939,10 @@ function ReceptionApp() {
 							type="number"
 							min="0"
 							value={ccForm.so_ngay_an}
-							onChange={(e) => setCcForm({ ...ccForm, so_ngay_an: Number(e.target.value) || 0 })}
-							className="w-full h-8 px-2 bg-slate-900 border border-emerald-700/60 rounded text-white"
+							onChange={(e) =>
+							  setCcForm({ ...ccForm, so_ngay_an: Number(e.target.value) || 0 })
+							}
+							className="w-full h-8 px-2 bg-slate-900 border border-emerald-700/60 rounded text-white outline-none"
 						  />
 						</div>
 						<div>
@@ -3764,14 +3951,17 @@ function ReceptionApp() {
 							type="number"
 							min="0"
 							value={ccForm.so_dem_ks}
-							onChange={(e) => setCcForm({ ...ccForm, so_dem_ks: Number(e.target.value) || 0 })}
-							className="w-full h-8 px-2 bg-slate-900 border border-emerald-700/60 rounded text-white"
+							onChange={(e) =>
+							  setCcForm({ ...ccForm, so_dem_ks: Number(e.target.value) || 0 })
+							}
+							className="w-full h-8 px-2 bg-slate-900 border border-emerald-700/60 rounded text-white outline-none"
 						  />
 						</div>
 					  </div>
 					</div>
 				  )}
 
+				  {/* Chi tiết có thợ phụ */}
 				  {ccForm.is_hotro_khac && (
 					<div className="p-2.5 rounded-lg bg-sky-950/40 border border-sky-800/50 grid grid-cols-2 gap-2">
 					  <div>
@@ -3783,7 +3973,7 @@ function ReceptionApp() {
 						  onChange={(e) =>
 							setCcForm({ ...ccForm, so_nguoi_di_cung: Number(e.target.value) || 0 })
 						  }
-						  className="w-full h-8 px-2 bg-slate-900 border border-sky-700/60 rounded text-white"
+						  className="w-full h-8 px-2 bg-slate-900 border border-sky-700/60 rounded text-white outline-none"
 						/>
 					  </div>
 					  <div>
@@ -3796,12 +3986,13 @@ function ReceptionApp() {
 						  onChange={(e) =>
 							setCcForm({ ...ccForm, phu_phi_phat_sinh: Number(e.target.value) || 0 })
 						  }
-						  className="w-full h-8 px-2 bg-slate-900 border border-sky-700/60 rounded text-white"
+						  className="w-full h-8 px-2 bg-slate-900 border border-sky-700/60 rounded text-white outline-none"
 						/>
 					  </div>
 					</div>
 				  )}
 
+				  {/* Chi tiết ngoài giờ */}
 				  {ccForm.is_ngoai_gio && (
 					<div className="p-2.5 rounded-lg bg-amber-950/40 border border-amber-800/50">
 					  <label className="block text-amber-300 mb-1">Tiền ngoài giờ (VNĐ)</label>
@@ -3813,18 +4004,18 @@ function ReceptionApp() {
 						onChange={(e) =>
 						  setCcForm({ ...ccForm, gia_thuong_luong: Number(e.target.value) || 0 })
 						}
-						className="w-full h-8 px-2 bg-slate-900 border border-amber-700/60 rounded text-white"
+						className="w-full h-8 px-2 bg-slate-900 border border-amber-700/60 rounded text-white outline-none"
 					  />
 					</div>
 				  )}
 
-				  {/* Kho ảnh hóa đơn / bàn giao từ Base payload + Upload bổ sung */}
+				  {/* Hàng 4: Kho ảnh hóa đơn / bàn giao */}
 				  <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-700/80 space-y-2.5">
 					<div className="flex items-center justify-between gap-2">
 					  <label className="text-slate-200 font-semibold flex items-center gap-1.5">
 						<i className="fa-solid fa-images text-sky-400"></i>
 						<span>
-						  Ảnh hóa đơn / bàn giao * ({selectedPayloadUrls.length + ccFiles.length} ảnh đã chọn)
+						  Ảnh hóa đơn / bàn giao * ({selectedPayloadUrls.length + ccFiles.length} ảnh)
 						</span>
 					  </label>
 					  {ccPayloadImages.length > 0 && (
@@ -3839,7 +4030,9 @@ function ReceptionApp() {
 						  }
 						  className="text-[11px] text-sky-400 hover:underline font-semibold shrink-0"
 						>
-						  {selectedPayloadUrls.length === ccPayloadImages.length ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}
+						  {selectedPayloadUrls.length === ccPayloadImages.length
+							? 'Bỏ chọn tất cả'
+							: 'Chọn tất cả'}
 						</button>
 					  )}
 					</div>
@@ -3889,8 +4082,6 @@ function ReceptionApp() {
 							  >
 								<i className="fa-solid fa-up-right-and-down-left-from-center"></i>
 							  </a>
-
-							  {/* Nhãn phân loại nguồn ảnh từ Base (góc dưới bên phải) */}
 							  {img.field && (
 								<span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/75 border border-white/10 text-[9px] font-bold text-sky-300 pointer-events-none">
 								  {img.field.includes('hoa_don')
@@ -3906,11 +4097,41 @@ function ReceptionApp() {
 					  </div>
 					) : (
 					  <div className="text-[11px] text-amber-300/90 bg-amber-950/30 border border-amber-800/40 rounded-md px-2.5 py-1.5">
-						Đơn này chưa có ảnh đính kèm trong payload Base, vui lòng tải ảnh lên bên dưới.
+						Đơn này chưa có ảnh đính kèm từ Base, vui lòng tải ảnh hóa đơn/bàn giao bên dưới.
 					  </div>
 					)}
 
-					<div className="pt-1 border-t border-slate-800 flex items-center justify-between gap-2">
+					{/* Danh sách file mới chọn từ máy */}
+					{ccFiles.length > 0 && (
+					  <div className="space-y-1.5 pt-1">
+						{ccFiles.map((file, idx) => (
+						  <div
+							key={`${file.name}_${file.size}_${idx}`}
+							className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-slate-950/80 border border-slate-700/80 text-[11px]"
+						  >
+							<div className="flex items-center gap-2 min-w-0">
+							  <i className="fa-regular fa-image text-sky-400 shrink-0"></i>
+							  <span className="text-slate-200 truncate">{file.name}</span>
+							  <span className="text-slate-500 shrink-0">
+								({(file.size / 1024).toFixed(0)} KB)
+							  </span>
+							</div>
+							<button
+							  type="button"
+							  onClick={() =>
+								setCcFiles((prev) => prev.filter((_, i) => i !== idx))
+							  }
+							  title="Xóa ảnh này"
+							  className="w-5 h-5 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 flex items-center justify-center shrink-0"
+							>
+							  <i className="fa-solid fa-xmark"></i>
+							</button>
+						  </div>
+						))}
+					  </div>
+					)}
+
+					<div className="pt-1.5 border-t border-slate-800 flex items-center justify-between gap-2">
 					  <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-semibold cursor-pointer transition">
 						<i className="fa-solid fa-cloud-arrow-up text-sky-400"></i>
 						<span>+ Tải thêm ảnh ngoài ({ccFiles.length})</span>
@@ -3918,7 +4139,13 @@ function ReceptionApp() {
 						  type="file"
 						  accept="image/*"
 						  multiple
-						  onChange={(e) => setCcFiles(Array.from(e.target.files || []))}
+						  onChange={(e) => {
+							const picked = Array.from(e.target.files || []);
+							if (picked.length > 0) {
+							  setCcFiles((prev) => [...prev, ...picked]);
+							}
+							e.target.value = '';
+						  }}
 						  className="hidden"
 						/>
 					  </label>
@@ -3928,12 +4155,13 @@ function ReceptionApp() {
 						  onClick={() => setCcFiles([])}
 						  className="text-[11px] text-rose-400 hover:underline font-semibold"
 						>
-						  Xóa ảnh tải thêm
+						  Xóa tất cả ({ccFiles.length})
 						</button>
 					  )}
 					</div>
 				  </div>
 
+				  {/* Hàng 5: Địa chỉ giao hàng / Ghi chú kỹ thuật */}
 				  <div>
 					<label className="block text-slate-300 font-semibold mb-1">
 					  Địa chỉ giao hàng / Ghi chú kỹ thuật *
@@ -3941,6 +4169,7 @@ function ReceptionApp() {
 					<textarea
 					  rows={2}
 					  required
+					  spellCheck={false}
 					  value={ccForm.noi_dung}
 					  onChange={(e) => setCcForm({ ...ccForm, noi_dung: e.target.value })}
 					  className="w-full p-2 bg-slate-900 border border-slate-700 rounded-lg text-white focus:border-sky-500 outline-none"
@@ -3948,6 +4177,7 @@ function ReceptionApp() {
 				  </div>
 				</div>
 
+				{/* Footer */}
 				<div className="px-4 py-3 bg-slate-900/90 border-t border-slate-700 flex justify-end gap-2 shrink-0">
 				  <button
 					type="button"

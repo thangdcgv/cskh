@@ -17,7 +17,9 @@ from services.base_client import base_client
 from utils import (
     clean_base_content,
     extract_all_base_images,
+    extract_base_image_items,
     extract_identifier_code_or_phone,
+    extract_invoice_code,
     generate_ticket_code,
     normalize_phone,
     parse_task_name,
@@ -1353,18 +1355,45 @@ def _is_valid_vn_phone(phone_val: str) -> bool:
     return len(digits) == 10 and digits.startswith("0")
 
 
+def _merge_installation_images(existing_images, incoming_images: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    merged: List[Dict[str, str]] = []
+    seen = set()
+    for item in (existing_images if isinstance(existing_images, list) else []) + (incoming_images or []):
+        if isinstance(item, str):
+            u = item.strip()
+            if u and u not in seen:
+                seen.add(u)
+                merged.append({"url": u, "name": f"Ảnh #{len(merged) + 1}", "field": ""})
+        elif isinstance(item, dict):
+            u = str(item.get("url") or "").strip()
+            if u and u not in seen:
+                seen.add(u)
+                merged.append({
+                    "url": u,
+                    "name": str(item.get("name") or f"Ảnh #{len(merged) + 1}").strip(),
+                    "field": str(item.get("field") or "").strip(),
+                })
+    return merged
+
+
 def _extract_installation_data(payload: dict, job_data: dict, task_name: str, custom_fields_data: dict) -> dict:
-    # 1. Tách Mã hóa đơn (VD: HD038906) và Model gợi ý ngay sau mã HD (VD: L8050, 804A, MF 463DW)
-    invoice_code = ""
+    # 1. Tách Mã hóa đơn cố định dạng HD + dãy số (VD: HD038906) và Model gợi ý ngay sau mã HD
+    custom_hd_raw = clean_base_value(
+        payload.get("custom_so_hoa_don")
+        or payload.get("custom_ma_hoa_don")
+        or custom_fields_data.get("so_hoa_don")
+        or custom_fields_data.get("ma_hoa_don")
+    )
+    invoice_code = extract_invoice_code(custom_hd_raw) or extract_invoice_code(task_name)
+
     model_hint = ""
     hd_match = re.search(
-        r"\b(HD\d+)\b\s*([A-Z0-9][A-Z0-9\-]*(?:\s+\d+[A-Z0-9]*)?)?",
+        r"\bHD\s*\d+\b\s*([A-Z0-9][A-Z0-9\-]*(?:\s+\d+[A-Z0-9]*)?)?",
         task_name,
         flags=re.IGNORECASE,
     )
     if hd_match:
-        invoice_code = (hd_match.group(1) or "").upper()
-        raw_model = (hd_match.group(2) or "").strip()
+        raw_model = (hd_match.group(1) or "").strip()
         if raw_model and raw_model.upper() not in {"GHLD", "GHLĐ", "XE", "NHA", "GUI", "GỬI", "MUA", "DOI", "ĐỢI"}:
             model_hint = raw_model.upper()
 
@@ -1438,7 +1467,7 @@ def _extract_installation_data(payload: dict, job_data: dict, task_name: str, cu
             serial_list.append(sn_upper)
     serial_number = ", ".join(serial_list)
 
-    # 6. Người phụ trách & Ghi chú (chỉ dùng content làm ghi chú, không suy đoán tên/SĐT)
+    # 6. Người phụ trách & Ghi chú
     assignee_obj = payload.get("assignee") or job_data.get("assignee") or {}
     if isinstance(assignee_obj, str) and assignee_obj.strip().startswith("{"):
         try:
@@ -1453,6 +1482,10 @@ def _extract_installation_data(payload: dict, job_data: dict, task_name: str, cu
     note_parts = [p for p in (content_clean, f"Chành xe: {shipping_info}" if shipping_info else "") if p]
     final_phone = _extract_strict_vn_phone(phone_raw)
 
+    # 7. Trích xuất toàn bộ hình ảnh từ payload Base thông qua utils.extract_base_image_items
+    merged_img_payload = {**(job_data if isinstance(job_data, dict) else {}), **(payload if isinstance(payload, dict) else {})}
+    images = extract_base_image_items(merged_img_payload)
+
     return {
         "invoice_code": invoice_code,
         "task_name": task_name,
@@ -1464,6 +1497,7 @@ def _extract_installation_data(payload: dict, job_data: dict, task_name: str, cu
         "model_hint": model_hint,
         "serial_number": serial_number,
         "assignee_name": assignee_name,
+        "images": images,
     }
 
 
@@ -1491,14 +1525,15 @@ async def _process_installation_webhook(
         }
         if info["assignee_name"]:
             update_data["assignee_name"] = info["assignee_name"]
-        if not existing_row.get("invoice_code") and info["invoice_code"]:
+
+        existing_hd = extract_invoice_code(existing_row.get("invoice_code"))
+        if not existing_hd and info["invoice_code"]:
             update_data["invoice_code"] = info["invoice_code"]
 
         existing_cname = str(existing_row.get("customer_name") or "").strip().lower()
         if existing_cname in _PLACEHOLDER_CUSTOMER_NAMES and info["customer_name"] != MISSING_CUSTOMER_NAME:
             update_data["customer_name"] = info["customer_name"]
 
-        # Ghi đè nếu chưa có SĐT hoặc SĐT cũ bị lỗi định dạng (VD: 038951804)
         existing_phone = existing_row.get("phone") or ""
         if (not existing_phone or not _is_valid_vn_phone(existing_phone)) and info["phone"]:
             update_data["phone"] = info["phone"]
@@ -1509,6 +1544,10 @@ async def _process_installation_webhook(
             update_data["model_hint"] = info["model_hint"]
         if info["serial_number"] and not existing_row.get("warranty_record_id"):
             update_data["serial_number"] = info["serial_number"]
+
+        if info["images"]:
+            update_data["images"] = _merge_installation_images(existing_row.get("images"), info["images"])
+
         return update_data
 
     existing_res = await asyncio.to_thread(
@@ -1546,6 +1585,7 @@ async def _process_installation_webhook(
         "model_hint": info["model_hint"] or None,
         "serial_number": info["serial_number"] or None,
         "note": info["note"] or None,
+        "images": info["images"],
         "status": mapped_status,
         "base_stage_name": stage_name or "Thông tin đơn",
         "assignee_name": info["assignee_name"] or None,

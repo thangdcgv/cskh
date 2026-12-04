@@ -554,7 +554,9 @@ function ReceptionApp() {
 
       if (quickFilter !== 'all') {
         if (isInstall) {
-          const hasWarranty = Boolean(item.warranty_record_id);
+          const hasWarranty = Boolean(
+            item.warranty_record_id || (Array.isArray(item.warranty_records) && item.warranty_records.length > 0)
+          );
           const missingCustomer =
             !item.phone ||
             !item.customer_name ||
@@ -1490,7 +1492,9 @@ function ReceptionApp() {
   const canDeleteInstallationOrder = (record) => {
     if (!record) return false;
     const status = String(record.status || 'pending').trim().toLowerCase();
-    const hasWarranty = Boolean(record.warranty_record_id);
+    const hasWarranty = Boolean(
+      record.warranty_record_id || (Array.isArray(record.warranty_records) && record.warranty_records.length > 0)
+    );
     const isAllowedStatus = !['completed', 'failed'].includes(status);
     return isAllowedStatus && !hasWarranty;
   };
@@ -1834,7 +1838,50 @@ function ReceptionApp() {
     if (editMode && !canInstallWarrantyEdit && !canInstallWarrantyDelete) {
       return showToast("⛔ Bạn hoặc phòng ban của bạn không có quyền xem/sửa/xóa phiếu bảo hành!", "error");
     }
+    //XỬ LÝ PHẦN KIỂM TRA TRƯỚC KHI TẠO PHIẾU - NẾU PHIẾU ĐÃ ĐƯỢC TẠO THÌ KHOÁ NÚT
+    // CHẾ ĐỘ TẠO MỚI PHIẾU BH -> Kiểm tra nhanh DB xem có nơi khác vừa tạo chưa
+    if (!editMode) {
+      setLoadingWarrantyOrderId(record.id);
+      try {
+        const checkRes = await fetch(`${API_BASE}/installations/${record.id}/warranties`);
+        if (checkRes.ok) {
+          const checkData = await checkRes.json();
+          const existingRecords = Array.isArray(checkData.records) ? checkData.records : [];
+          if (existingRecords.length > 0) {
+            const orderKey = String(record.id);
+            const firstW = existingRecords[0];
+            const creator = firstW.staff_name || 'KTV khác';
+            warrantyRecordsCacheRef.current.set(orderKey, existingRecords);
 
+            const updatedRecord = {
+              ...record,
+              warranty_record_id: firstW.id,
+              warranty_records: existingRecords,
+              warranty_created_by: creator,
+              is_external_warranty: true,
+              serial_number: existingRecords.map((x) => x.serial_number).filter(Boolean).join(', ') || record.serial_number,
+            };
+
+            setInstallRecords((prev) =>
+              prev.map((item) => (item.id === record.id ? updatedRecord : item))
+            );
+            setLoadingWarrantyOrderId(null);
+            showToast(`ℹ️ Đơn này đã được tạo phiếu BH ở nơi khác (${creator})!`, 'info');
+
+            if (canInstallWarrantyEdit || canInstallWarrantyDelete) {
+              return openWarrantyModal(updatedRecord, true);
+            }
+            return;
+          }
+        }
+      } catch {
+        // Nếu lỗi mạng tạm thời vẫn cho mở form tạo bình thường
+      } finally {
+        setLoadingWarrantyOrderId(null);
+      }
+    }
+    
+    // KẾT THÚC PHẦN XỬ LÝ TRƯỚC TẠO PHIẾU 
     const reqId = ++warrantyLoadReqRef.current;
     isWarrantyFormDirtyRef.current = false;
     setWarrantyFormError('');
@@ -2170,17 +2217,6 @@ function ReceptionApp() {
             if (!updated.ink_type || INK_OTHER_DEVICE_OPTIONS.includes(updated.ink_type)) {
               updated.ink_type = 'MỰC LASER';
             }
-          }
-        }
-
-        if (patch.ink_type !== undefined) {
-          const curCatKey = normCategoryKey(updated.category);
-          if (patch.ink_type === 'THIẾT BỊ ĐIỆN') {
-            updated.category = resolveCategoryLabel('Thiết bị điện');
-          } else if (patch.ink_type === 'THIẾT BỊ KHÁC') {
-            updated.category = resolveCategoryLabel('Thiết bị khác');
-          } else if (patch.ink_type === 'MỰC LASER' && curCatKey === 'inphun') {
-            updated.category = resolveCategoryLabel('In Laser');
           }
         }
 
@@ -2582,7 +2618,12 @@ function ReceptionApp() {
                     if (activeWorkflow === 'installation') {
                       const cleanPhone = normalizePhoneDigits(r.phone);
                       const isCompleted = (r.status || '').toLowerCase() === 'completed';
-                      const hasWarranty = Boolean(r.warranty_record_id);
+                      const hasWarranty = Boolean(
+                        r.warranty_record_id || (Array.isArray(r.warranty_records) && r.warranty_records.length > 0)
+                      );
+                      const isExternalWarranty = Boolean(
+                        r.is_external_warranty || (hasWarranty && !r.warranty_created_at && r.warranty_created_by)
+                      );
                       const canDeleteInstall = canDeleteTicket && canDeleteInstallationOrder(r);
 
                       return (
@@ -2596,8 +2637,15 @@ function ReceptionApp() {
                                 🛠️ Lắp Đặt ({r.customer_type || 'Khách Mới'})
                               </span>
                               {hasWarranty && (
-                                <span className="text-[9px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded border border-emerald-500/40 font-bold">
-                                  ✅ Đã cấp BH
+                                <span
+                                  title={r.warranty_created_by ? `Tạo bởi: ${r.warranty_created_by}` : ''}
+                                  className={`text-[9px] px-1.5 py-0.5 rounded border font-bold ${
+                                    isExternalWarranty
+                                      ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
+                                      : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                  }`}
+                                >
+                                  {isExternalWarranty ? '✅ Đã tạo BH (nơi khác)' : '✅ Đã cấp BH'}
                                 </span>
                               )}
                             </div>
@@ -2704,48 +2752,66 @@ function ReceptionApp() {
 							  )}
 
 							  {isCompleted && (
-								hasWarranty ? (
-								  (canInstallWarrantyEdit || canInstallWarrantyDelete) && (
-									<button
-									  type="button"
-									  disabled={loadingWarrantyOrderId === r.id}
-									  onClick={() => openWarrantyModal(r, true)}
-									  className={`flex-[1.3] min-w-[105px] h-8 text-white rounded text-[11px] font-bold shadow transition-all flex items-center justify-center gap-1 ${
-										canInstallWarrantyEdit
-										  ? 'bg-amber-600/90 hover:bg-amber-500'
-										  : 'bg-rose-700/90 hover:bg-rose-600'
-									  }`}
-									>
-									  <i
-										className={`fa-solid ${
-										  loadingWarrantyOrderId === r.id
-											? 'fa-spinner animate-spin'
-											: canInstallWarrantyEdit
-											  ? 'fa-file-pen'
-											  : 'fa-trash-can'
-										}`}
-									  ></i>
-									  <span>{canInstallWarrantyEdit ? 'Sửa phiếu BH' : 'Xem / Xóa BH'}</span>
-									</button>
-								  )
-								) : (
-								  canInstallWarrantyCreate && (
-									<button
-									  type="button"
-									  disabled={loadingWarrantyOrderId === r.id}
-									  onClick={() => openWarrantyModal(r, false)}
-									  className="flex-[1.3] min-w-[105px] h-8 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[11px] font-bold shadow transition-all flex items-center justify-center gap-1"
-									>
-									  <i
-										className={`fa-solid ${
-										  loadingWarrantyOrderId === r.id ? 'fa-spinner animate-spin' : 'fa-file-shield'
-										}`}
-									  ></i>
-									  <span>Tạo phiếu BH</span>
-									</button>
-								  )
-								)
-							  )}
+                hasWarranty ? (
+                  (canInstallWarrantyEdit || canInstallWarrantyDelete) ? (
+                    <button
+                      type="button"
+                      disabled={loadingWarrantyOrderId === r.id}
+                      onClick={() => openWarrantyModal(r, true)}
+                      className={`flex-[1.3] min-w-[105px] h-8 text-white rounded text-[11px] font-bold shadow transition-all flex items-center justify-center gap-1 ${
+                        canInstallWarrantyEdit
+                          ? isExternalWarranty
+                            ? 'bg-cyan-700/90 hover:bg-cyan-600'
+                            : 'bg-amber-600/90 hover:bg-amber-500'
+                          : 'bg-rose-700/90 hover:bg-rose-600'
+                      }`}
+                    >
+                      <i
+                        className={`fa-solid ${
+                          loadingWarrantyOrderId === r.id
+                            ? 'fa-spinner animate-spin'
+                            : canInstallWarrantyEdit
+                              ? 'fa-file-pen'
+                              : 'fa-trash-can'
+                        }`}
+                      ></i>
+                      <span>
+                        {canInstallWarrantyEdit
+                          ? isExternalWarranty
+                            ? 'Đã tạo BH • Sửa'
+                            : 'Sửa phiếu BH'
+                          : 'Xem / Xóa BH'}
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled
+                      title={`Đã tạo phiếu BH bởi ${r.warranty_created_by || 'hệ thống khác'}`}
+                      className="flex-[1.3] min-w-[105px] h-8 bg-cyan-950/90 text-cyan-300 border border-cyan-700/60 rounded text-[11px] font-bold flex items-center justify-center gap-1 cursor-default"
+                    >
+                      <i className="fa-solid fa-circle-check"></i>
+                      <span>{isExternalWarranty ? 'Đã tạo BH (nơi khác)' : 'Đã tạo phiếu BH'}</span>
+                    </button>
+                  )
+                ) : (
+                  canInstallWarrantyCreate && (
+                    <button
+                      type="button"
+                      disabled={loadingWarrantyOrderId === r.id}
+                      onClick={() => openWarrantyModal(r, false)}
+                      className="flex-[1.3] min-w-[105px] h-8 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[11px] font-bold shadow transition-all flex items-center justify-center gap-1"
+                    >
+                      <i
+                        className={`fa-solid ${
+                          loadingWarrantyOrderId === r.id ? 'fa-spinner animate-spin' : 'fa-file-shield'
+                        }`}
+                      ></i>
+                      <span>{loadingWarrantyOrderId === r.id ? 'Đang kiểm tra...' : 'Tạo phiếu BH'}</span>
+                    </button>
+                  )
+                )
+              )}
 
 							  {/* NÚT CHẤM CÔNG LẮP ĐẶT (CHỈ ĐƠN ĐÃ HOÀN THÀNH & CÓ TỪ KHÓA GHLĐ / LẮP ĐẶT) */}
 							  {canInstallChamCong && isGhldOrder(r) && (

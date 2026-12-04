@@ -587,7 +587,7 @@ async def list_installation_orders(
         res = req.execute()
         orders = res.data or []
 
-        # Lấy luôn đầy đủ thông tin phiếu BH trong 2 query .in_() sẵn có để Frontend mở modal Sửa 0ms
+        # Lấy đầy đủ thông tin phiếu BH theo ID, Serial (kể cả đơn chưa liên kết ID) và SĐT fallback
         w_select_cols = (
             "id, policy_id, customer_name, phone_number, purchase_date, "
             "category, condition, brand_name, model_name, ink_type, serial_number, "
@@ -596,15 +596,20 @@ async def list_installation_orders(
 
         w_ids = [str(o["warranty_record_id"]) for o in orders if o.get("warranty_record_id")]
         all_sns = []
+        unlinked_phones = set()
         for o in orders:
-            if o.get("warranty_record_id") and o.get("serial_number"):
-                for sn in str(o["serial_number"]).split(","):
-                    clean_sn = sn.strip().upper()
-                    if clean_sn:
-                        all_sns.append(clean_sn)
+            sns = [s.strip().upper() for s in str(o.get("serial_number") or "").split(",") if s.strip()]
+            if sns:
+                all_sns.extend(sns)
+            elif not o.get("warranty_record_id"):
+                clean_p = _normalize_warranty_phone(o.get("phone"))
+                if clean_p and len(clean_p) >= 9:
+                    unlinked_phones.add(clean_p)
 
         w_by_id: Dict[str, dict] = {}
         w_by_sn: Dict[str, dict] = {}
+        w_by_phone: Dict[str, List[dict]] = {}
+
         if w_ids:
             w_res = (
                 supabase_admin.table("warranty_records")
@@ -629,23 +634,51 @@ async def list_installation_orders(
                 if wr.get("serial_number"):
                     w_by_sn[str(wr["serial_number"]).upper()] = wr
 
+        if unlinked_phones:
+            ph_res = (
+                supabase_admin.table("warranty_records")
+                .select(w_select_cols)
+                .in_("phone_number", list(unlinked_phones))
+                .execute()
+            )
+            for wr in (ph_res.data or []):
+                p_key = _normalize_warranty_phone(wr.get("phone_number"))
+                if p_key:
+                    w_by_phone.setdefault(p_key, []).append(wr)
+
         for o in orders:
             linked_w = []
+            had_link_before = bool(o.get("warranty_record_id"))
             wid = str(o.get("warranty_record_id") or "")
             if wid and wid in w_by_id:
                 linked_w.append(w_by_id[wid])
-            for sn in str(o.get("serial_number") or "").split(","):
-                clean_sn = sn.strip().upper()
-                if clean_sn and clean_sn in w_by_sn:
+
+            order_sns = [s.strip().upper() for s in str(o.get("serial_number") or "").split(",") if s.strip()]
+            for clean_sn in order_sns:
+                if clean_sn in w_by_sn:
                     wr = w_by_sn[clean_sn]
                     if all(str(x["id"]) != str(wr["id"]) for x in linked_w):
                         linked_w.append(wr)
+
+            # Fallback đối chiếu theo SĐT + ngày lập đơn nếu đơn trên Base chưa nhập S/N
+            if not linked_w and not order_sns:
+                p_key = _normalize_warranty_phone(o.get("phone"))
+                order_date_str = str(o.get("created_at") or "")[:10]
+                for wr in w_by_phone.get(p_key, []):
+                    p_date = str(wr.get("purchase_date") or "")[:10]
+                    if not order_date_str or not p_date or p_date >= order_date_str:
+                        if all(str(x["id"]) != str(wr["id"]) for x in linked_w):
+                            linked_w.append(wr)
 
             linked_w.sort(key=lambda r: str(r.get("created_at") or ""))
             o["warranty_records"] = linked_w
 
             if linked_w:
                 first_w = linked_w[0]
+                is_external = not had_link_before
+                o["is_external_warranty"] = is_external
+                if not o.get("warranty_record_id"):
+                    o["warranty_record_id"] = first_w["id"]
                 if not o.get("warranty_created_by"):
                     o["warranty_created_by"] = first_w.get("staff_name") or ""
                 if not o.get("warranty_updated_by"):
@@ -659,6 +692,36 @@ async def list_installation_orders(
                     o["warranty_updated_by"] = latest_ed
                 logs = [str(wr.get("edit_log") or "").strip() for wr in linked_w if wr.get("edit_log")]
                 o["warranty_edit_log"] = "\n".join(logs)
+
+                # Tự đồng bộ liên kết ngược vào installation_orders nếu phiếu được tạo từ nơi khác
+                if is_external and o.get("id"):
+                    merged_sns = ", ".join(
+                        dict.fromkeys(
+                            order_sns
+                            + [
+                                str(r.get("serial_number") or "").strip().upper()
+                                for r in linked_w
+                                if r.get("serial_number")
+                            ]
+                        )
+                    )
+                    if merged_sns:
+                        o["serial_number"] = merged_sns
+                    try:
+                        _safe_table_update(
+                            supabase_admin,
+                            "installation_orders",
+                            {
+                                "warranty_record_id": first_w["id"],
+                                "warranty_created_by": o["warranty_created_by"] or None,
+                                "serial_number": merged_sns or o.get("serial_number"),
+                            },
+                            "id",
+                            o["id"],
+                        )
+                    except Exception as sync_err:
+                        logger.warning(f"Không đồng bộ ngược warranty_record_id cho đơn {o.get('id')}: {sync_err}")
+
         # Làm giàu trạng thái chấm công lắp đặt từ bảng cham_cong
         hd_candidates = set()
         for o in orders:
@@ -687,6 +750,7 @@ async def list_installation_orders(
             raw_hd = re.sub(r"\s+", "", str(o.get("invoice_code") or "").strip().upper())
             norm_hd = (raw_hd if raw_hd.startswith("HD") else f"HD{raw_hd}") if raw_hd else ""
             o["cham_cong_record"] = cc_by_hd.get(norm_hd) or cc_by_hd.get(raw_hd) or None
+
         s_kw = (staff_name or "").strip().lower()
         s_role = (staff_role or "all").strip().lower()
         if s_kw or s_role != "all":
@@ -929,13 +993,31 @@ async def create_installation_warranties(
 
         exist_sn_res = (
             supabase_admin.table("warranty_records")
-            .select("serial_number")
+            .select("*")
             .in_("serial_number", input_sns)
             .execute()
         )
         if exist_sn_res.data:
-            dup_list = [r["serial_number"] for r in exist_sn_res.data]
-            return {"error": (400, f"Số Serial đã tồn tại trên hệ thống bảo hành: {', '.join(dup_list)}")}
+            existing_rows = exist_sn_res.data
+            first_exist = existing_rows[0]
+            creator_name = first_exist.get("staff_name") or "KTV khác"
+            _safe_table_update(
+                supabase_admin,
+                "installation_orders",
+                {
+                    "warranty_record_id": first_exist["id"],
+                    "warranty_created_by": creator_name,
+                    "serial_number": ", ".join(r["serial_number"] for r in existing_rows),
+                },
+                "id",
+                order_id,
+            )
+            return {
+                "already_exists": True,
+                "records": existing_rows,
+                "created_by": creator_name,
+                "message": f"Serial đã được tạo phiếu BH trước đó bởi {creator_name}!",
+            }
 
         pol_res = (
             supabase_admin.table("warranty_policy")
@@ -985,6 +1067,9 @@ async def create_installation_warranties(
             c_months = int(p_info.get("cartridge_warranty_months") or 0) if category == "In Laser" else 0
             p_body = int(p_info.get("page_limit_body") or 0)
             p_head = int(p_info.get("page_limit_head") or 0)
+            m_body = int(p_info.get("meter_limit_body") or 0)
+            m_head = int(p_info.get("meter_limit_head") or 0)
+            is_no_meter_limit = bool(p_info.get("no_meter_limit", False))
             is_no_limit = bool(p_info.get("no_page_limit", False))
 
             log_entry = (
@@ -1009,8 +1094,11 @@ async def create_installation_warranties(
                 "initial_counter": init_counter,
                 "current_counter": init_counter,
                 "page_limit_body": p_body,
+                "meter_limit_body": m_body,
                 "page_limit_head": p_head,
+                "meter_limit_head": m_head,
                 "no_page_limit": is_no_limit,
+                "no_meter_limit": is_no_meter_limit,
                 "staff_name": staff_display,
                 "edit_log": log_entry,
                 "pages_updated_at": now_dt.isoformat(),
@@ -1046,6 +1134,16 @@ async def create_installation_warranties(
     if "error" in result:
         code, msg = result["error"]
         return JSONResponse(status_code=code, content={"status": "error", "message": msg})
+
+    if result.get("already_exists"):
+        return {
+            "success": True,
+            "status": "success",
+            "already_exists": True,
+            "message": result["message"],
+            "records": result["records"],
+            "warranty_created_by": result["created_by"],
+        }
 
     return {
         "success": True,

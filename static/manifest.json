@@ -1,18 +1,28 @@
 {
-  "name": "DT Kho — Quản lý hàng hóa",
-  "short_name": "HÀNG HÓA",
+  "name": "Trung Tâm Xử Lý Hàng Hóa - Máy In Đại Thành",
+  "short_name": "Đại Thành Hub",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0a0f1d",
+  "theme_color": "#0a0f1d",
   "icons": [
     {
-      "src": "/static/icons/dt-kho/icon-192.png",
+      "src": "/static/icons/icon-192.png?v=2",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
-      "src": "/static/icons/dt-kho/icon-512.png",
+      "src": "/static/icons/icon-512.png?v=2",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/static/icons/icon-512.png?v=2",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

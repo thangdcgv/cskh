@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 
-<title>{% block title %}Center Hub - Máy In Đại Thành{% endblock %}</title>
+<title>{% block title %}Hàng Hoá - Máy In Đại Thành{% endblock %}</title>
 
 <!-- Khởi tạo theme ngay lập tức để tránh chớp màn hình khi tải trang -->
 <script>
@@ -25,15 +25,15 @@
 </script>
 
 {% block head %}
-<!-- Favicon Tab trình duyệt -->
+<!-- Favicon Tab trình duyệt (ưu tiên SVG tròn sắc nét + fallback PNG) -->
+<link rel="icon" type="image/svg+xml" href="/static/icons/favicon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon.png">
 
-<!-- Apple iOS Home Screen Icon -->
+<!-- Apple iOS & Android Home Screen Icon -->
 <link rel="apple-touch-icon" sizes="180x180" href="/static/icons/icon-512.png">
-
-<!-- Manifest cho Android/PWA -->
 <link rel="manifest" href="/static/manifest.json">
 <meta name="theme-color" content="#0a0f1d" id="meta-theme-color">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 {% endblock %}
@@ -222,8 +222,8 @@ html:is(.light-theme, .warm-theme) body::before {
   gap: 0.65rem;
   text-decoration: none;
   min-width: 0;
-  padding: 0.3rem 0.65rem;
-  border-radius: var(--radius-btn);
+  border-radius: 9999px;
+  padding: 0.25rem 0.75rem 0.25rem 0.3rem;
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid var(--border-color);
   transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
@@ -347,7 +347,7 @@ html:is(.light-theme, .warm-theme) .header-user-greeting {
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border-color);
   color: var(--text-sub);
-  border-radius: 9px;
+  border-radius: 9999px;
   font-size: 0.73rem;
   font-weight: 700;
   cursor: pointer;
@@ -379,7 +379,7 @@ html:is(.light-theme, .warm-theme) .theme-toggle-btn {
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border-color);
   color: var(--text-sub);
-  border-radius: 9px;
+  border-radius: 9999px;
   text-decoration: none;
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
@@ -731,159 +731,6 @@ html:is(.light-theme, .warm-theme) .bg-rose-950 {
 html:is(.light-theme, .warm-theme) .text-rose-100 { color: #9f1239 !important; }
 
 /* =========================================
-   TỰ ĐỘNG ĐẢO MÀU CÁC CLASS TAILWIND KHI BẬT LIGHT THEME
-========================================= */
-/* 1. Nền khung chứa, cột Kanban, Modal */
-html.light-theme [class*="bg-[#0f1424]"],
-html.light-theme [class*="bg-[#0e1424]"],
-html.light-theme .bg-slate-950,
-html.light-theme .bg-slate-900,
-html.light-theme [class*="bg-slate-900/"] {
-  background-color: #ffffff !important;
-}
-
-/* 2. Thẻ công việc (Kanban card) */
-html.light-theme [class*="bg-[#162036]"] {
-  background-color: #ffffff !important;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06) !important;
-}
-
-/* 3. Ô nhập liệu & nút phụ nền tối */
-html.light-theme [class*="bg-[#0a0f1d]"],
-html.light-theme .bg-slate-800,
-html.light-theme [class*="bg-slate-800/"] {
-  background-color: #f1f5f9 !important;
-}
-html.light-theme .bg-slate-800:hover,
-html.light-theme [class*="bg-slate-800/"]:hover {
-  background-color: #e2e8f0 !important;
-}
-
-html.light-theme .bg-slate-700 {
-  background-color: #e2e8f0 !important;
-  color: #1e293b !important;
-}
-html.light-theme .bg-slate-700:hover {
-  background-color: #cbd5e1 !important;
-}
-
-/* 4. Khối thông tin bên trong thẻ & badge đếm số */
-html.light-theme [class*="bg-black/20"],
-html.light-theme [class*="bg-black/40"] {
-  background-color: #f8fafc !important;
-}
-
-/* 5. Tiêu đề cột Kanban theo từng màu trạng thái */
-html.light-theme [class*="bg-[#181208]"] { background-color: #fffbeb !important; }
-html.light-theme [class*="bg-[#120a1a]"] { background-color: #faf5ff !important; }
-html.light-theme [class*="bg-[#061711]"] { background-color: #ecfdf5 !important; }
-html.light-theme [class*="bg-[#1c080d]"] { background-color: #fff1f2 !important; }
-html.light-theme [class*="bg-[#0e0e26]"] { background-color: #eef2ff !important; }
-html.light-theme [class*="bg-[#081524]"] { background-color: #f0f9ff !important; }
-
-/* 6. Viền (Borders) */
-html.light-theme .border-slate-800,
-html.light-theme .border-slate-700,
-html.light-theme [class*="border-slate-700/"],
-html.light-theme .border-slate-600,
-html.light-theme [class*="border-slate-600/"] {
-  border-color: #cbd5e1 !important;
-}
-
-/* 7. Màu chữ chính & chữ phụ */
-html.light-theme .text-white {
-  color: #0f172a !important;
-}
-/* Giữ chữ trắng trên các nút hành động màu đậm */
-html.light-theme .bg-sky-600.text-white,
-html.light-theme .bg-indigo-600.text-white,
-html.light-theme .bg-emerald-600.text-white,
-html.light-theme .bg-amber-600.text-white,
-html.light-theme .bg-rose-600.text-white,
-html.light-theme .bg-blue-600.text-white,
-html.light-theme [class*="bg-sky-600/"].text-white,
-html.light-theme .btn-default {
-  color: #ffffff !important;
-}
-
-html.light-theme .text-slate-200,
-html.light-theme .text-slate-300,
-html.light-theme .text-gray-300 {
-  color: #334155 !important;
-}
-
-html.light-theme .text-slate-400,
-html.light-theme .text-gray-400,
-html.light-theme .text-slate-500 {
-  color: #64748b !important;
-}
-
-/* 8. Làm đậm các màu chữ nhấn để sắc nét trên nền trắng */
-html.light-theme .text-sky-300,
-html.light-theme .text-sky-400 { color: #0284c7 !important; }
-
-html.light-theme .text-cyan-300,
-html.light-theme .text-cyan-400 { color: #0891b2 !important; }
-
-html.light-theme .text-amber-100,
-html.light-theme .text-amber-300,
-html.light-theme .text-amber-400 { color: #b45309 !important; }
-
-html.light-theme .text-emerald-300,
-html.light-theme .text-emerald-400 { color: #047857 !important; }
-
-html.light-theme .text-purple-300,
-html.light-theme .text-purple-400 { color: #7e22ce !important; }
-
-html.light-theme .text-indigo-300,
-html.light-theme .text-indigo-400 { color: #4338ca !important; }
-
-html.light-theme .text-rose-300,
-html.light-theme .text-rose-400 { color: #be123c !important; }
-
-html.light-theme .text-blue-300,
-html.light-theme .text-blue-400 { color: #1d4ed8 !important; }
-
-/* 9. Nền nhạt cho các Badge quy trình, nút Zalo, trạng thái Đã SMS / Đã gửi link */
-html.light-theme [class*="bg-sky-500/20"],
-html.light-theme [class*="bg-sky-600/20"],
-html.light-theme [class*="bg-sky-950/"] {
-  background-color: #e0f2fe !important;
-  border-color: #7dd3fc !important;
-}
-
-html.light-theme [class*="bg-emerald-500/15"],
-html.light-theme [class*="bg-emerald-500/20"],
-html.light-theme [class*="bg-emerald-900/"],
-html.light-theme [class*="bg-emerald-950/"] {
-  background-color: #d1fae5 !important;
-  border-color: #6ee7b7 !important;
-}
-html.light-theme .text-emerald-100 { color: #065f46 !important; }
-
-html.light-theme [class*="bg-amber-500/20"] {
-  background-color: #fef3c7 !important;
-  border-color: #fcd34d !important;
-}
-
-html.light-theme [class*="bg-indigo-500/20"] {
-  background-color: #e0e7ff !important;
-  border-color: #a5b4fc !important;
-}
-
-html.light-theme [class*="bg-blue-500/15"] {
-  background-color: #dbeafe !important;
-  border-color: #93c5fd !important;
-}
-
-html.light-theme [class*="bg-rose-950/"],
-html.light-theme .bg-rose-950 {
-  background-color: #ffe4e6 !important;
-  border-color: #fda4af !important;
-}
-html.light-theme .text-rose-100 { color: #9f1239 !important; }
-
-/* =========================================
    RESPONSIVE (ĐÃ TỐI ƯU FULL WIDTH)
 ========================================= */
 @media (max-width: 576px) {
@@ -988,7 +835,7 @@ html.light-theme .text-rose-100 { color: #9f1239 !important; }
   {% set current_path = request.url.path if (request and request.url) else '' %}
 
   <!-- Lễ Tân -->
-  <a href="/" class="nav-item {% if current_path == '/' %}active{% endif %}">
+  <a href="/" class="nav-item {% if current_path == '/' or '/reception' in current_path %}active{% endif %}"></a>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
       <rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect>
@@ -1106,8 +953,10 @@ html.light-theme .text-rose-100 { color: #9f1239 !important; }
 const _originalFetch = window.fetch;
 window.fetch = async function(...args) {
   const res = await _originalFetch.apply(this, args);
-  if (res.status === 401 || res.status === 503) {
-    // Tránh loop nếu đang ở trang login
+  const reqUrl = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
+  const isSameOrigin = !reqUrl.startsWith('http') || reqUrl.startsWith(window.location.origin);
+
+  if (res.status === 401 && isSameOrigin) {
     if (!window.location.pathname.startsWith('/login')) {
       window.location.href = '/login?error=session_expired';
     }
@@ -1117,30 +966,25 @@ window.fetch = async function(...args) {
 </script>
 <script>
 // Khởi tạo Viewer phóng to ảnh an toàn
-document.addEventListener("DOMContentLoaded", function () {
-  const images = document.querySelectorAll('.zoomable-img, .attendance-card img');
-  images.forEach(img => {
-    img.style.cursor = 'zoom-in';
-    img.addEventListener('click', function () {
-      if (typeof Viewer === 'undefined') return;
-      const viewer = new Viewer(img, {
-        inline: false,
-        button: true,
-        navbar: false,
-        title: false,
-        toolbar: {
-          zoomIn: 4, zoomOut: 4, oneToOne: 4, reset: 4, rotateLeft: 4, rotateRight: 4
-        },
-        zoomRatio: 0.3,
-        minZoomRatio: 0.1,
-        maxZoomRatio: 10,
-        hidden: function () {
-          this.destroy();
-        }
-      });
-      viewer.show();
-    });
+document.addEventListener("click", function (e) {
+  const img = e.target.closest('.zoomable-img, .attendance-card img');
+  if (!img || typeof Viewer === 'undefined') return;
+  const viewer = new Viewer(img, {
+    inline: false,
+    button: true,
+    navbar: false,
+    title: false,
+    toolbar: {
+      zoomIn: 4, zoomOut: 4, oneToOne: 4, reset: 4, rotateLeft: 4, rotateRight: 4
+    },
+    zoomRatio: 0.3,
+    minZoomRatio: 0.1,
+    maxZoomRatio: 10,
+    hidden: function () {
+      this.destroy();
+    }
   });
+  viewer.show();
 });
 </script>
 

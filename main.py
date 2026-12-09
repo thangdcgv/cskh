@@ -32,6 +32,7 @@ from routers import (
     tickets,
     inventory,
     webhook,
+    inventory_admin,
 )
 
 try:
@@ -179,6 +180,8 @@ app.include_router(public_router)
 app.include_router(cleaned_printers.router)
 app.include_router(inventory.router)
 app.include_router(inventory.api_router)
+app.include_router(inventory_admin.router)
+app.include_router(inventory_admin.page_router)
 
 if permissions_router and hasattr(permissions_router, "router"):
     app.include_router(permissions_router.router)

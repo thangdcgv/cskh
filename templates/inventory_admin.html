@@ -1,0 +1,1883 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Quản Lý Nhập Kho &amp; Đồng Bộ Base | Máy In Đại Thành</title>
+  <link rel="icon" type="image/png" sizes="48x48" href="/static/icons/dt-kho/icon-48.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/dt-kho/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/icons/dt-kho/apple-touch-icon.png">
+  <meta name="theme-color" content="#ffffff">
+  <style>
+    :root {
+      --bg-page: #f1f5f9;
+      --bg-card: #ffffff;
+      --bg-subtle: #f8fafc;
+      --border: #cbd5e1;
+      --border-strong: #94a3b8;
+      --text-main: #0f172a;
+      --text-sub: #475569;
+      --text-muted: #64748b;
+      --primary: #0284c7;
+      --primary-hover: #0369a1;
+      --primary-soft: #e0f2fe;
+      --success: #059669;
+      --success-soft: #d1fae5;
+      --warning: #d97706;
+      --warning-soft: #fef3c7;
+      --danger: #dc2626;
+      --danger-soft: #fee2e2;
+      --purple: #7c3aed;
+      --purple-soft: #ede9fe;
+      --radius: 12px;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+      --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.10);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg-page);
+      color: var(--text-main);
+      font-size: 14px;
+      line-height: 1.45;
+      padding-bottom: 96px;
+    }
+
+    /* ===== TOP HEADER ===== */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: #ffffff;
+      border-bottom: 1px solid var(--border);
+      padding: 10px 14px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .topbar-inner {
+      max-width: 1280px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-badge {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: linear-gradient(180deg, #fff537 0%, #f0d000 100%);
+      border: 1.5px solid #ca8a04;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 900;
+      font-style: italic;
+      color: #dc2626;
+      font-size: 15px;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--text-main);
+      margin: 0;
+      line-height: 1.2;
+    }
+
+    .brand-sub {
+      font-size: 11.5px;
+      color: var(--text-sub);
+      margin: 1px 0 0 0;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    /* ===== BUTTONS ===== */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      border: 1px solid var(--border);
+      background: #ffffff;
+      color: var(--text-main);
+      font-weight: 600;
+      font-size: 12.5px;
+      padding: 7px 11px;
+      border-radius: 9px;
+      cursor: pointer;
+      text-decoration: none;
+      transition: background 0.12s, border-color 0.12s, transform 0.08s;
+      white-space: nowrap;
+    }
+
+    .btn:active {
+      transform: scale(0.98);
+    }
+
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--primary-hover);
+    }
+
+    .btn-success {
+      background: var(--success);
+      border-color: var(--success);
+      color: #ffffff;
+    }
+
+    .btn-danger-outline {
+      background: #ffffff;
+      border-color: #fca5a5;
+      color: var(--danger);
+    }
+
+    .btn-sm {
+      padding: 5px 9px;
+      font-size: 12px;
+      border-radius: 7px;
+    }
+
+    /* ===== MAIN CONTAINER ===== */
+    .container {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 12px;
+    }
+
+    /* ===== ALERT BANNER ===== */
+    .config-banner {
+      background: var(--warning-soft);
+      border: 1px solid #f59e0b;
+      color: #78350f;
+      border-radius: var(--radius);
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+    }
+
+    /* ===== STATUS TABS ===== */
+    .tabs-bar {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+
+    .tab-btn {
+      background: #ffffff;
+      border: 1.5px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 6px;
+      text-align: center;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      transition: all 0.12s;
+    }
+
+    .tab-btn .tab-label {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--text-sub);
+    }
+
+    .tab-btn .tab-count {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--text-main);
+    }
+
+    .tab-btn.active {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+    }
+
+    .tab-btn.active .tab-label,
+    .tab-btn.active .tab-count {
+      color: #0369a1;
+    }
+
+    /* ===== FILTER BAR ===== */
+    .filter-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px;
+      margin-bottom: 10px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .filter-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+    }
+
+    @media (min-width: 768px) {
+      .filter-grid {
+        grid-template-columns: 2fr 1.2fr 1fr 1fr 1fr auto;
+        align-items: center;
+      }
+    }
+
+    .filter-row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    @media (min-width: 768px) {
+      .filter-row-2 {
+        display: contents;
+      }
+    }
+
+    .input, .select {
+      width: 100%;
+      height: 36px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0 10px;
+      font-size: 13px;
+      color: var(--text-main);
+      background: #ffffff;
+      outline: none;
+    }
+
+    .input:focus, .select:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.15);
+    }
+
+    /* ===== LIST TOOLBAR ===== */
+    .list-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 2px 10px 2px;
+      flex-wrap: wrap;
+    }
+
+    .select-all-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    input[type="checkbox"].chk {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--primary);
+      cursor: pointer;
+      margin: 0;
+    }
+
+    /* ===== MOBILE CARDS & DESKTOP RESPONSIVE ===== */
+    .items-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .item-card {
+      background: var(--bg-card);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius);
+      padding: 11px 12px;
+      box-shadow: var(--shadow-sm);
+      transition: border-color 0.12s, background 0.12s;
+    }
+
+    .item-card.selected {
+      border-color: var(--primary);
+      background: #f0f9ff;
+    }
+
+    .item-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .item-serial-wrap {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .serial-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--text-main);
+      letter-spacing: 0.3px;
+      word-break: break-all;
+    }
+
+    .meta-line {
+      font-size: 11.5px;
+      color: var(--text-sub);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      margin-top: 2px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .pill-pending { background: var(--warning-soft); color: #92400e; }
+    .pill-verified { background: var(--primary-soft); color: #075985; }
+    .pill-completed { background: var(--success-soft); color: #065f46; }
+    .pill-rejected { background: var(--danger-soft); color: #991b1b; }
+    .pill-batch { background: #e2e8f0; color: #334155; }
+    .pill-prefix { background: var(--purple-soft); color: #5b21b6; }
+
+    /* Form fields inside card */
+    .item-fields {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    @media (min-width: 768px) {
+      .item-fields {
+        grid-template-columns: 2fr 1.1fr 1.3fr;
+        align-items: end;
+      }
+    }
+
+    .field-group label {
+      display: block;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-sub);
+      margin-bottom: 3px;
+    }
+
+    /* Split toggle switch */
+    .split-toggle-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      height: 36px;
+      padding: 0 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg-subtle);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .split-toggle-box.is-split {
+      border-color: #f59e0b;
+      background: #fffbeb;
+    }
+
+    .split-toggle-text {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-main);
+    }
+
+    /* Preview of Base Cards */
+    .base-preview-box {
+      margin-top: 8px;
+      padding: 7px 9px;
+      border-radius: 8px;
+      background: #f8fafc;
+      border: 1px dashed var(--border-strong);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .preview-tag {
+      font-size: 12px;
+      font-weight: 600;
+      color: #1e293b;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .part-badge {
+      font-size: 10.5px;
+      font-weight: 800;
+      padding: 1px 6px;
+      border-radius: 5px;
+    }
+
+    .part-head { background: #fee2e2; color: #b91c1c; }
+    .part-body { background: #e0f2fe; color: #0369a1; }
+    .part-full { background: #dcfce7; color: #15803d; }
+
+    .item-footer {
+      margin-top: 9px;
+      padding-top: 8px;
+      border-top: 1px solid #e2e8f0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    /* ===== STICKY BOTTOM BULK BAR ===== */
+    .bulk-bar {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 50;
+      background: #0f172a;
+      color: #ffffff;
+      padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+      box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.25);
+      display: none;
+    }
+
+    .bulk-bar.visible {
+      display: block;
+    }
+
+    .bulk-bar-inner {
+      max-width: 1280px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .bulk-count {
+      font-size: 13px;
+      font-weight: 800;
+      color: #38bdf8;
+    }
+
+    .bulk-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    /* ===== MODALS ===== */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(15, 23, 42, 0.55);
+      display: none;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 0;
+    }
+
+    @media (min-width: 640px) {
+      .modal-backdrop {
+        align-items: center;
+        padding: 16px;
+      }
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-panel {
+      background: #ffffff;
+      width: 100%;
+      max-width: 540px;
+      max-height: 88vh;
+      overflow-y: auto;
+      border-radius: 16px 16px 0 0;
+      padding: 16px;
+      box-shadow: var(--shadow-md);
+    }
+
+    @media (min-width: 640px) {
+      .modal-panel {
+        border-radius: 14px;
+      }
+    }
+
+    .modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 12px;
+    }
+
+    .modal-title {
+      font-size: 15.5px;
+      font-weight: 800;
+      margin: 0;
+    }
+
+    .modal-body {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .modal-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 14px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+
+    /* ===== TOAST ===== */
+    .toast {
+      position: fixed;
+      top: 66px;
+      right: 12px;
+      left: 12px;
+      max-width: 420px;
+      margin: 0 auto;
+      z-index: 80;
+      background: #0f172a;
+      color: #ffffff;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: var(--shadow-md);
+      display: none;
+    }
+
+    .toast.show {
+      display: block;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 36px 16px;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      color: var(--text-sub);
+    }
+
+    .pagination-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 12px;
+      padding: 8px 4px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- TOP BAR -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-badge">DT</div>
+        <div>
+          <h1 class="brand-title">Quản Lý Nhập Kho</h1>
+          <p class="brand-sub">Chuẩn hóa &amp; đẩy quy trình Base #{{ base_workflow_id }} • {{ actor_name }}</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <a href="/inventory/scan" class="btn btn-sm">+ Quét mã mới</a>
+        <button type="button" class="btn btn-sm" onclick="openSyncHistory()">Lịch sử đồng bộ</button>
+        <button type="button" class="btn btn-sm" onclick="exportExcelFiltered()">Xuất Excel Base</button>
+        {% if is_admin %}
+        <button type="button" class="btn btn-sm" onclick="openConfigModal()">Cấu hình Base</button>
+        {% endif %}
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- CẢNH BÁO NẾU CHƯA CÓ URL API TẠO CỦA BASE -->
+    <div id="configBanner" class="config-banner" style="display: {% if has_base_create_url and has_base_username %}none{% else %}flex{% endif %};">
+      <div>
+        {% if not has_base_username %}
+        <strong>Thiếu username Base:</strong> API tạo nhiệm vụ sẽ trả lỗi <strong>Invalid username</strong>. Mở <strong>Cấu hình Base</strong> và nhập username tài khoản Base (thành viên của quy trình #{{ base_workflow_id }}).
+        {% else %}
+        <strong>Chưa cấu hình kết nối Base.vn:</strong> Nhập Base Access Token v2 vào <strong>Cấu hình Base</strong> hoặc dùng nút <strong>Xuất Excel Base</strong> để tải file nhập hàng loạt lên quy trình #{{ base_workflow_id }}.
+        {% endif %}
+      </div>
+      {% if is_admin %}
+      <button type="button" class="btn btn-sm btn-primary" onclick="openConfigModal()">Cấu hình ngay</button>
+      {% endif %}
+    </div>
+
+    <!-- 4 TAB TRẠNG THÁI -->
+    <section class="tabs-bar" role="tablist">
+      <button type="button" class="tab-btn active" data-status="pending" onclick="switchTab('pending')">
+        <span class="tab-label">Chờ đẩy Base</span>
+        <span class="tab-count" id="cnt-pending">0</span>
+      </button>
+      <button type="button" class="tab-btn" data-status="verified" onclick="switchTab('verified')">
+        <span class="tab-label">Đã đẩy Base</span>
+        <span class="tab-count" id="cnt-verified">0</span>
+      </button>
+      <button type="button" class="tab-btn" data-status="completed" onclick="switchTab('completed')">
+        <span class="tab-label">Đã dọn xong</span>
+        <span class="tab-count" id="cnt-completed">0</span>
+      </button>
+      <button type="button" class="tab-btn" data-status="rejected" onclick="switchTab('rejected')">
+        <span class="tab-label">Từ chối</span>
+        <span class="tab-count" id="cnt-rejected">0</span>
+      </button>
+    </section>
+
+    <!-- BỘ LỌC NHANH -->
+    <section class="filter-card">
+      <div class="filter-grid">
+        <input
+          type="search"
+          id="filterSearch"
+          class="input"
+          placeholder="Tìm theo số Serial hoặc tên Model..."
+          oninput="debouncedReload()"
+        >
+        <select id="filterBatch" class="select" onchange="reloadItems(1)">
+          <option value="">Lô nhập hàng </option>
+        </select>
+        <div class="filter-row-2">
+          <input type="date" id="filterDateFrom" class="input" title="Từ ngày nhập" onchange="reloadItems(1)">
+          <input type="date" id="filterDateTo" class="input" title="Đến ngày nhập" onchange="reloadItems(1)">
+        </div>
+        <select id="filterSource" class="select" onchange="reloadItems(1)">
+          <option value="">Mọi nguồn quét</option>
+          <option value="scanner">Máy quét (scanner)</option>
+          <option value="camera">Camera điện thoại</option>
+          <option value="manual">Nhập tay</option>
+        </select>
+        <button type="button" class="btn" onclick="resetFilters()">Đặt lại</button>
+      </div>
+    </section>
+
+    <!-- THANH CHỌN TẤT CẢ -->
+    <div class="list-toolbar">
+      <label class="select-all-label">
+        <input type="checkbox" id="chkSelectAll" class="chk" onchange="toggleSelectAll(this.checked)">
+        <span>Chọn tất cả trang này (<span id="visibleCount">0</span> máy)</span>
+      </label>
+      <div style="font-size: 12px; color: var(--text-sub);">
+        Tổng lọc: <strong id="totalFiltered">0</strong> bản ghi
+      </div>
+    </div>
+
+    <!-- DANH SÁCH MÁY -->
+    <div id="itemsContainer" class="items-list">
+      <div class="empty-state">Đang tải danh sách thiết bị nhập kho...</div>
+    </div>
+
+    <!-- PHÂN TRANG -->
+    <div class="pagination-bar" id="paginationBar" style="display: none;">
+      <button type="button" class="btn btn-sm" id="btnPrevPage" onclick="changePage(-1)">← Trang trước</button>
+      <span style="font-size: 12.5px; font-weight: 600;" id="pageIndicator">Trang 1 / 1</span>
+      <button type="button" class="btn btn-sm" id="btnNextPage" onclick="changePage(1)">Trang sau →</button>
+    </div>
+  </main>
+
+  <!-- DATALIST GỢI Ý MODEL TỪ list_printer -->
+  <datalist id="printerModelSuggestions"></datalist>
+
+  <!-- THANH THAO TÁC HÀNG LOẠT GHIM ĐÁY -->
+  <div id="bulkBar" class="bulk-bar">
+    <div class="bulk-bar-inner">
+      <div class="bulk-count">Đã chọn <span id="selectedCount">0</span> máy</div>
+      <div class="bulk-actions">
+        <button type="button" class="btn btn-sm" onclick="openBulkEditModal()">Gán Model / Lô</button>
+        <button type="button" class="btn btn-sm btn-primary" id="btnBulkSyncBase" onclick="openSyncConfirmModal()">Đẩy Base (#{{ base_workflow_id }})</button>
+        <button type="button" class="btn btn-sm" onclick="exportExcelSelected()">Xuất Excel</button>
+        <button type="button" class="btn btn-sm btn-danger-outline" id="btnBulkReject" onclick="bulkChangeStatus('rejected')">Từ chối</button>
+        <button type="button" class="btn btn-sm btn-success" id="btnBulkRestore" style="display:none;" onclick="bulkChangeStatus('pending')">Khôi phục</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 1: GÁN MODEL / MÃ LÔ / QUY CÁCH HÀNG LOẠT -->
+  <div id="bulkEditModal" class="modal-backdrop" onclick="if(event.target===this) closeModal('bulkEditModal')">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 class="modal-title">Gán thông tin hàng loạt (<span id="bulkEditCount">0</span> máy)</h3>
+        <button type="button" class="btn btn-sm" onclick="closeModal('bulkEditModal')">Đóng</button>
+      </div>
+      <div class="modal-body">
+        <div class="field-group">
+          <label>Tên Model máy (để trống nếu giữ nguyên từng dòng)</label>
+          <input type="text" id="bulkModelInput" class="input" list="printerModelSuggestions" placeholder="VD: Epson PX1VL">
+        </div>
+        <div class="field-group">
+          <label>Mã lô hàng (Batch Code - để trống nếu giữ nguyên)</label>
+          <input type="text" id="bulkBatchInput" class="input" placeholder="VD: LO-2910-XE1">
+        </div>
+        <div class="field-group">
+          <label>Quy cách đẩy Base cho các máy đang chọn</label>
+          <select id="bulkSplitSelect" class="select">
+            <option value="keep">-- Giữ nguyên quy cách hiện tại của từng máy --</option>
+            <option value="split">Tách 2 thẻ: ( Đầu phun ) + ( Cơ máy )</option>
+            <option value="full">Nguyên chiếc (1 thẻ theo Serial)</option>
+          </select>
+        </div>
+        <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">
+          <input type="checkbox" id="bulkRememberRule" class="chk" checked>
+          <span>Ghi nhớ quy cách tách cụm này cho tên Model trên</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" onclick="closeModal('bulkEditModal')">Hủy</button>
+        <button type="button" class="btn btn-primary" onclick="submitBulkEdit()">Áp dụng ngay</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: XÁC NHẬN & KẾT QUẢ ĐẨY BASE -->
+  <div id="syncModal" class="modal-backdrop" onclick="if(event.target===this) closeModal('syncModal')">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 class="modal-title" id="syncModalTitle">Xác nhận đẩy đơn lên Base.vn</h3>
+        <button type="button" class="btn btn-sm" onclick="closeModal('syncModal')">Đóng</button>
+      </div>
+      <div class="modal-body" id="syncModalBody"></div>
+      <div class="modal-footer" id="syncModalFooter"></div>
+    </div>
+  </div>
+
+  <!-- MODAL 3: CẤU HÌNH URL API TẠO BASE -->
+  <div id="configModal" class="modal-backdrop" onclick="if(event.target===this) closeModal('configModal')">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 class="modal-title">Cấu hình kết nối Base Workflow</h3>
+        <button type="button" class="btn btn-sm" onclick="closeModal('configModal')">Đóng</button>
+      </div>
+      <div class="modal-body">
+        <div class="field-group">
+          <label>Workflow ID trên Base.vn</label>
+          <input type="number" id="cfgWorkflowId" class="input" value="{{ base_workflow_id }}">
+        </div>
+        <div class="field-group">
+          <label>Base Access Token (hoặc URL Incoming Webhook)</label>
+          <input type="text" id="cfgCreateUrl" class="input" placeholder="Dán API KEY của token Cleaned (Dọn máy)...">
+        </div>
+        <div class="field-group">
+          <label>Username Base — người tạo nhiệm vụ (bắt buộc khi gọi bằng Access Token)</label>
+          <input type="text" id="cfgCreatorUsername" class="input" placeholder="VD: dola — username của tài khoản Base đã tạo token">
+          <div style="font-size:11px; color:#64748b; margin-top:3px; line-height:1.5;">
+            Trên giao diện Base bạn không phải nhập vì Base lấy người tạo từ phiên đăng nhập.
+            Gọi API thì không có phiên đó, nên phải truyền <code>username</code> — dùng đúng username của tài khoản Base đã tạo token (xem ở Base → Thông tin tài khoản). Không cần dấu @.
+          </div>
+        </div>
+        <div class="field-group">
+          <label>Username Base — người thực thi nhiệm vụ (tùy chọn)</label>
+          <input type="text" id="cfgAssigneeUsername" class="input" placeholder="Để trống = dùng người tạo ở trên">
+        </div>
+        <div class="field-group">
+          <label>Shared URL Secret (tùy chọn, dùng xác thực webhook trả về)</label>
+          <input type="text" id="cfgSharedSecret" class="input" placeholder="Nhập token bảo mật nếu có">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" onclick="closeModal('configModal')">Hủy</button>
+        <button type="button" class="btn btn-primary" onclick="saveBaseConfig()">Lưu cấu hình</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 4: LỊCH SỬ ĐỒNG BỘ THEO LÔ -->
+  <div id="syncHistoryModal" class="modal-backdrop" onclick="if(event.target===this) closeModal('syncHistoryModal')">
+    <div class="modal-panel" style="max-width: 720px;">
+      <div class="modal-header">
+        <h3 class="modal-title">Lịch sử đồng bộ Base theo lô</h3>
+        <button type="button" class="btn btn-sm" onclick="closeModal('syncHistoryModal')">Đóng</button>
+      </div>
+      <div class="modal-body">
+        <input type="search" id="syncHistorySearch" class="input" placeholder="Tìm theo mã lô hoặc số serial..." oninput="loadSyncHistory()">
+        <div id="syncHistoryBody"><div class="empty-state">Đang tải lịch sử đồng bộ...</div></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary" onclick="closeModal('syncHistoryModal')">Hoàn tất</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const STATE = {
+      status: 'pending',
+      page: 1,
+      pageSize: 50,
+      total: 0,
+      items: [],
+      selectedIds: new Set(),
+      edits: {}, // { [id]: { model_name, printer_id, batch_code, is_split, counter_date, dirty } }
+      printers: [],
+      printerByName: {},
+      rulesMap: {},
+      syncTargetIds: [],
+      precheckMap: {},      // { [serial_id]: { synced, parts, synced_at, synced_by } }
+      precheckBatches: [],  // [{ batch_code, total, synced, ... }]
+      hasSyncedTarget: false,
+      debounceTimer: null
+    };
+
+    function showToast(msg, isError = false) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.background = isError ? '#991b1b' : '#0f172a';
+      el.classList.add('show');
+      clearTimeout(el._timer);
+      el._timer = setTimeout(() => el.classList.remove('show'), 3400);
+    }
+
+    function fmtDateTime(raw) {
+      if (!raw) return '';
+      const d = new Date(raw);
+      if (isNaN(d.getTime())) return String(raw);
+      const p = n => String(n).padStart(2, '0');
+      return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function openModal(id) {
+      document.getElementById(id).classList.add('open');
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.remove('open');
+    }
+
+    function detectSplitFromModel(modelName) {
+      const key = String(modelName || '').trim().replace(/\s+/g, ' ').toLowerCase();
+      if (!key) return false;
+      if (Object.prototype.hasOwnProperty.call(STATE.rulesMap, key)) {
+        return Boolean(STATE.rulesMap[key]);
+      }
+      const keywords = [
+        'px1vl', 'px1v', 'px-s', 'px-m', 'wf-c',
+        'l18050', 'l8050', 'l1300', 'sc-t', 'sc-p',
+        'pro-1000', 'pro-2000', 'ix6770', 'ix6870',
+        'đầu phun', 'dau phun'
+      ];
+      return keywords.some(kw => key.includes(kw));
+    }
+
+    async function loadPrinterCatalog() {
+      try {
+        const res = await fetch('/api/inventory-admin/printers');
+        const data = await res.json();
+        if (!data.ok) return;
+        STATE.printers = data.printers || [];
+        STATE.rulesMap = data.rules_map || {};
+        STATE.printerByName = {};
+        const dl = document.getElementById('printerModelSuggestions');
+        dl.innerHTML = '';
+        STATE.printers.forEach(p => {
+          STATE.printerByName[p.name.toLowerCase()] = p.id;
+          const opt = document.createElement('option');
+          opt.value = p.name;
+          dl.appendChild(opt);
+        });
+      } catch (e) {
+        console.warn('Không tải được danh mục máy in:', e);
+      }
+    }
+
+    function switchTab(st) {
+      STATE.status = st;
+      STATE.selectedIds.clear();
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.status === st);
+      });
+      updateBulkBar();
+      reloadItems(1);
+    }
+
+    function debouncedReload() {
+      clearTimeout(STATE.debounceTimer);
+      STATE.debounceTimer = setTimeout(() => reloadItems(1), 280);
+    }
+
+    function resetFilters() {
+      document.getElementById('filterSearch').value = '';
+      document.getElementById('filterBatch').value = '';
+      document.getElementById('filterDateFrom').value = '';
+      document.getElementById('filterDateTo').value = '';
+      document.getElementById('filterSource').value = '';
+      reloadItems(1);
+    }
+
+    function changePage(delta) {
+      const totalPages = Math.max(1, Math.ceil(STATE.total / STATE.pageSize));
+      const next = STATE.page + delta;
+      if (next >= 1 && next <= totalPages) {
+        reloadItems(next);
+      }
+    }
+
+    async function reloadItems(page = 1) {
+      STATE.page = page;
+      const params = new URLSearchParams({
+        status: STATE.status,
+        page: String(page),
+        page_size: String(STATE.pageSize)
+      });
+      const q = document.getElementById('filterSearch').value.trim();
+      const batch = document.getElementById('filterBatch').value;
+      const dFrom = document.getElementById('filterDateFrom').value;
+      const dTo = document.getElementById('filterDateTo').value;
+      const src = document.getElementById('filterSource').value;
+      if (q) params.set('q', q);
+      if (batch) params.set('batch_code', batch);
+      if (dFrom) params.set('date_from', dFrom);
+      if (dTo) params.set('date_to', dTo);
+      if (src) params.set('scan_source', src);
+
+      try {
+        const res = await fetch('/api/inventory-admin/items?' + params.toString());
+        const data = await res.json();
+        if (!data.ok) {
+          showToast(data.detail || 'Lỗi tải dữ liệu kho', true);
+          return;
+        }
+
+        // Cập nhật số lượng trên 4 tab
+        const counts = data.counts || {};
+        ['pending', 'verified', 'completed', 'rejected'].forEach(k => {
+          const el = document.getElementById('cnt-' + k);
+          if (el) el.textContent = counts[k] ?? 0;
+        });
+
+        // Cập nhật dropdown batch_code
+        const batchSel = document.getElementById('filterBatch');
+        const currentBatch = batchSel.value;
+        batchSel.innerHTML = '<option value="">Tất cả mã lô (Batch)</option>';
+        (data.batch_codes || []).forEach(bc => {
+          const opt = document.createElement('option');
+          opt.value = bc;
+          opt.textContent = bc;
+          if (bc === currentBatch) opt.selected = true;
+          batchSel.appendChild(opt);
+        });
+
+        STATE.items = data.items || [];
+        STATE.total = data.total || 0;
+
+        // Khởi tạo bộ đệm chỉnh sửa cho từng dòng
+        STATE.items.forEach(item => {
+          if (!STATE.edits[item.id]) {
+            STATE.edits[item.id] = {
+              model_name: item.model_name || '',
+              printer_id: item.printer_id ?? null,
+              batch_code: item.batch_code || '',
+              is_split: Boolean(item.default_is_split),
+              counter_date: item.default_counter_date || '',
+              dirty: false
+            };
+          }
+        });
+
+        renderItems();
+      } catch (err) {
+        showToast('Mất kết nối máy chủ khi tải dữ liệu.', true);
+      }
+    }
+
+    function getStatusPill(st) {
+      if (st === 'verified') return '<span class="pill pill-verified">Đã đẩy Base</span>';
+      if (st === 'completed') return '<span class="pill pill-completed">Đã dọn xong</span>';
+      if (st === 'rejected') return '<span class="pill pill-rejected">Từ chối</span>';
+      return '<span class="pill pill-pending">Chờ đẩy Base</span>';
+    }
+
+    function buildPreviewHtml(item, editState) {
+      const model = (editState.model_name || '').trim() || '(Chưa nhập Model)';
+      const prefix = item.entry_date_prefix || '';
+      const counter = '0';
+
+      if (item.sync_records && item.sync_records.length > 0) {
+        return item.sync_records.map(sr => {
+          const badgeClass = sr.part_type === 'head' ? 'part-head' : (sr.part_type === 'body' ? 'part-body' : 'part-full');
+          const badgeLabel = sr.part_type === 'head' ? 'ĐẦU PHUN' : (sr.part_type === 'body' ? 'CƠ MÁY' : 'NGUYÊN CHIẾC');
+          const stageText = sr.is_base_done ? '✓ Hoàn tất Base' : (sr.base_stage || 'Tiếp Nhận Thiết Bị');
+          const when = fmtDateTime(sr.synced_at);
+          const who = (sr.synced_by || '').trim();
+          const syncMeta = when
+            ? `<span style="color:#b45309; font-size:11px;">• Đã đẩy Base: ${escapeHtml(when)}${who ? ' bởi ' + escapeHtml(who) : ''}</span>`
+            : '';
+          return `
+            <div class="preview-tag">
+              <span class="part-badge ${badgeClass}">${badgeLabel}</span>
+              <span>${escapeHtml(sr.base_job_name)}</span>
+              <span style="color:var(--text-muted); font-size:11px;">• ${escapeHtml(stageText)}</span>
+              ${syncMeta}
+            </div>
+          `;
+        }).join('');
+      }
+
+      if (editState.is_split) {
+        return `
+          <div class="preview-tag">
+            <span class="part-badge part-head">THẺ 1</span>
+            <span>${escapeHtml(prefix)} ${escapeHtml(model)} ( Đầu phun )</span>
+          </div>
+          <div class="preview-tag">
+            <span class="part-badge part-body">THẺ 2</span>
+            <span>${escapeHtml(prefix)} ${escapeHtml(model)} ( Cơ máy )</span>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="preview-tag">
+          <span class="part-badge part-full">1 THẺ</span>
+          <span>${escapeHtml(prefix)} ${escapeHtml(model)}</span>
+        </div>
+      `;
+    }
+
+    function renderItems() {
+      const container = document.getElementById('itemsContainer');
+      document.getElementById('visibleCount').textContent = STATE.items.length;
+      document.getElementById('totalFiltered').textContent = STATE.total;
+
+      const allChecked = STATE.items.length > 0 && STATE.items.every(it => STATE.selectedIds.has(it.id));
+      document.getElementById('chkSelectAll').checked = allChecked;
+
+      if (STATE.items.length === 0) {
+        container.innerHTML = '<div class="empty-state">Không có thiết bị nào trong mục này.</div>';
+        document.getElementById('paginationBar').style.display = 'none';
+        return;
+      }
+
+      container.innerHTML = STATE.items.map(item => {
+        const ed = STATE.edits[item.id];
+        const isChecked = STATE.selectedIds.has(item.id);
+        const isLocked = item.status === 'verified' || item.status === 'completed';
+
+        return `
+          <article class="item-card ${isChecked ? 'selected' : ''}" id="card-${item.id}">
+            <div class="item-top">
+              <div class="item-serial-wrap">
+                <input
+                  type="checkbox"
+                  class="chk"
+                  ${isChecked ? 'checked' : ''}
+                  onchange="toggleSelectOne('${item.id}', this.checked)"
+                >
+                <div>
+                  <div class="serial-code">${escapeHtml(item.serial_number)}</div>
+                  <div class="meta-line">
+                    <span class="pill pill-prefix">Mã ngày: ${escapeHtml(item.entry_date_prefix)}</span>
+                    ${item.batch_code ? `<span class="pill pill-batch">Lô: ${escapeHtml(item.batch_code)}</span>` : ''}
+                    <span>Nhập: ${escapeHtml(item.created_at_vn)}</span>
+                    ${item.created_by_name ? `<span>• Quét: ${escapeHtml(item.created_by_name)}</span>` : ''}
+                  </div>
+                </div>
+              </div>
+              <div>${getStatusPill(item.status)}</div>
+            </div>
+
+            <div class="item-fields">
+              <div class="field-group">
+                <label>Model máy (tự động chọn hoặc sửa)</label>
+                <input
+                  type="text"
+                  class="input"
+                  list="printerModelSuggestions"
+                  value="${escapeHtml(ed.model_name)}"
+                  placeholder="Nhập tên model máy..."
+                  ${isLocked ? 'readonly style="background:#f8fafc;"' : ''}
+                  oninput="onModelInput('${item.id}', this.value)"
+                >
+              </div>
+
+              <div class="field-group">
+                <label>Counter (mặc định 0)</label>
+                <input
+                  type="text"
+                  class="input"
+                  value="0"
+                  placeholder="DDMMYY"
+                  ${isLocked ? 'readonly style="background:#f8fafc;"' : ''}
+                  oninput="onCounterInput('${item.id}', this.value)"
+                >
+              </div>
+
+              <div class="field-group">
+                <label>Quy cách đẩy Base</label>
+                <label class="split-toggle-box ${ed.is_split ? 'is-split' : ''}">
+                  <span class="split-toggle-text">${ed.is_split ? 'Tách Đầu phun + Cơ máy' : 'Nguyên chiếc (1 thẻ)'}</span>
+                  <input
+                    type="checkbox"
+                    class="chk"
+                    ${ed.is_split ? 'checked' : ''}
+                    ${isLocked ? 'disabled' : ''}
+                    onchange="onSplitToggle('${item.id}', this.checked)"
+                  >
+                </label>
+              </div>
+            </div>
+
+            <div class="base-preview-box" id="preview-${item.id}">
+              ${buildPreviewHtml(item, ed)}
+            </div>
+
+            <div class="item-footer">
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                ${!isLocked ? `
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    id="save-btn-${item.id}"
+                    style="display:${ed.dirty ? 'inline-flex' : 'none'};"
+                    onclick="saveSingleItem('${item.id}')"
+                  >Lưu sửa đổi</button>
+                ` : ''}
+                ${item.status === 'rejected' ? `
+                  <button type="button" class="btn btn-sm btn-success" onclick="changeSingleStatus('${item.id}', 'pending')">Khôi phục về chờ</button>
+                ` : ''}
+              </div>
+
+              <div style="display:flex; gap:6px; flex-wrap:wrap; margin-left:auto;">
+                ${item.status === 'pending' ? `
+                  <button type="button" class="btn btn-sm btn-danger-outline" onclick="changeSingleStatus('${item.id}', 'rejected')">Từ chối</button>
+                  <button type="button" class="btn btn-sm btn-primary" onclick="syncSingleItem('${item.id}')">Đẩy Base →</button>
+                ` : ''}
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('');
+
+      const totalPages = Math.max(1, Math.ceil(STATE.total / STATE.pageSize));
+      const pagBar = document.getElementById('paginationBar');
+      pagBar.style.display = totalPages > 1 ? 'flex' : 'none';
+      document.getElementById('pageIndicator').textContent = `Trang ${STATE.page} / ${totalPages}`;
+      document.getElementById('btnPrevPage').disabled = STATE.page <= 1;
+      document.getElementById('btnNextPage').disabled = STATE.page >= totalPages;
+    }
+
+    function onModelInput(id, val) {
+      const ed = STATE.edits[id];
+      const item = STATE.items.find(x => x.id === id);
+      if (!ed || !item) return;
+      ed.model_name = val;
+      const matchedId = STATE.printerByName[val.trim().toLowerCase()];
+      ed.printer_id = matchedId !== undefined ? matchedId : null;
+      ed.is_split = detectSplitFromModel(val);
+      ed.dirty = true;
+
+      const prevEl = document.getElementById('preview-' + id);
+      if (prevEl) prevEl.innerHTML = buildPreviewHtml(item, ed);
+      const saveBtn = document.getElementById('save-btn-' + id);
+      if (saveBtn) saveBtn.style.display = 'inline-flex';
+      // Cập nhật nhãn toggle box
+      const card = document.getElementById('card-' + id);
+      if (card) {
+        const box = card.querySelector('.split-toggle-box');
+        const txt = card.querySelector('.split-toggle-text');
+        const chk = box ? box.querySelector('input[type="checkbox"]') : null;
+        if (box) box.classList.toggle('is-split', ed.is_split);
+        if (txt) txt.textContent = ed.is_split ? 'Tách Đầu phun + Cơ máy' : 'Nguyên chiếc (1 thẻ)';
+        if (chk) chk.checked = ed.is_split;
+      }
+    }
+
+    function onCounterInput(id, val) {
+      const ed = STATE.edits[id];
+      const item = STATE.items.find(x => x.id === id);
+      if (!ed || !item) return;
+      ed.counter_date = val;
+      const prevEl = document.getElementById('preview-' + id);
+      if (prevEl) prevEl.innerHTML = buildPreviewHtml(item, ed);
+    }
+
+    function onSplitToggle(id, checked) {
+      const ed = STATE.edits[id];
+      const item = STATE.items.find(x => x.id === id);
+      if (!ed || !item) return;
+      ed.is_split = checked;
+      ed.dirty = true;
+      const prevEl = document.getElementById('preview-' + id);
+      if (prevEl) prevEl.innerHTML = buildPreviewHtml(item, ed);
+      const card = document.getElementById('card-' + id);
+      if (card) {
+        const box = card.querySelector('.split-toggle-box');
+        const txt = card.querySelector('.split-toggle-text');
+        if (box) box.classList.toggle('is-split', checked);
+        if (txt) txt.textContent = checked ? 'Tách Đầu phun + Cơ máy' : 'Nguyên kiện (1 thẻ)';
+      }
+      const saveBtn = document.getElementById('save-btn-' + id);
+      if (saveBtn) saveBtn.style.display = 'inline-flex';
+    }
+
+    async function saveSingleItem(id) {
+      const ed = STATE.edits[id];
+      if (!ed) return;
+      try {
+        const res = await fetch('/api/inventory-admin/items/' + encodeURIComponent(id), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model_name: ed.model_name,
+            printer_id: ed.printer_id,
+            clear_printer_id: ed.printer_id === null,
+            remember_split_rule: ed.model_name.trim() ? ed.is_split : null
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          showToast(data.detail || 'Lưu thất bại', true);
+          return;
+        }
+        ed.dirty = false;
+        if (ed.model_name.trim()) {
+          STATE.rulesMap[ed.model_name.trim().toLowerCase()] = ed.is_split;
+        }
+        const saveBtn = document.getElementById('save-btn-' + id);
+        if (saveBtn) saveBtn.style.display = 'none';
+        showToast('Đã lưu thông tin máy.');
+      } catch (e) {
+        showToast('Lỗi kết nối khi lưu.', true);
+      }
+    }
+
+    async function changeSingleStatus(id, newStatus) {
+      try {
+        const res = await fetch('/api/inventory-admin/items/' + encodeURIComponent(id), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: newStatus })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          showToast(data.detail || 'Thao tác thất bại', true);
+          return;
+        }
+        STATE.selectedIds.delete(id);
+        delete STATE.edits[id];
+        updateBulkBar();
+        showToast(newStatus === 'rejected' ? 'Đã chuyển sang Từ chối.' : 'Đã khôi phục về Chờ đẩy Base.');
+        reloadItems(STATE.page);
+      } catch (e) {
+        showToast('Lỗi kết nối.', true);
+      }
+    }
+
+    function toggleSelectOne(id, checked) {
+      if (checked) STATE.selectedIds.add(id);
+      else STATE.selectedIds.delete(id);
+      const card = document.getElementById('card-' + id);
+      if (card) card.classList.toggle('selected', checked);
+      const allChecked = STATE.items.length > 0 && STATE.items.every(it => STATE.selectedIds.has(it.id));
+      document.getElementById('chkSelectAll').checked = allChecked;
+      updateBulkBar();
+    }
+
+    function toggleSelectAll(checked) {
+      STATE.items.forEach(item => {
+        if (checked) STATE.selectedIds.add(item.id);
+        else STATE.selectedIds.delete(item.id);
+        const card = document.getElementById('card-' + item.id);
+        if (card) {
+          card.classList.toggle('selected', checked);
+          const chk = card.querySelector('.item-serial-wrap input[type="checkbox"]');
+          if (chk) chk.checked = checked;
+        }
+      });
+      updateBulkBar();
+    }
+
+    function updateBulkBar() {
+      const cnt = STATE.selectedIds.size;
+      const bar = document.getElementById('bulkBar');
+      document.getElementById('selectedCount').textContent = cnt;
+      bar.classList.toggle('visible', cnt > 0);
+
+      document.getElementById('btnBulkSyncBase').style.display = STATE.status === 'pending' ? 'inline-flex' : 'none';
+      document.getElementById('btnBulkReject').style.display = STATE.status === 'pending' ? 'inline-flex' : 'none';
+      document.getElementById('btnBulkRestore').style.display = STATE.status === 'rejected' ? 'inline-flex' : 'none';
+    }
+
+    function openBulkEditModal() {
+      if (STATE.selectedIds.size === 0) return;
+      document.getElementById('bulkEditCount').textContent = STATE.selectedIds.size;
+      document.getElementById('bulkModelInput').value = '';
+      document.getElementById('bulkBatchInput').value = '';
+      document.getElementById('bulkSplitSelect').value = 'keep';
+      openModal('bulkEditModal');
+    }
+
+    async function submitBulkEdit() {
+      const ids = Array.from(STATE.selectedIds);
+      if (ids.length === 0) return;
+
+      const modelVal = document.getElementById('bulkModelInput').value.trim();
+      const batchVal = document.getElementById('bulkBatchInput').value.trim();
+      const splitChoice = document.getElementById('bulkSplitSelect').value;
+      const rememberRule = document.getElementById('bulkRememberRule').checked;
+
+      const payload = {
+        ids: ids,
+        remember_split_rule: rememberRule
+      };
+      if (modelVal) {
+        payload.model_name = modelVal;
+        const pid = STATE.printerByName[modelVal.toLowerCase()];
+        if (pid !== undefined) payload.printer_id = pid;
+        else payload.clear_printer_id = true;
+      }
+      if (batchVal) payload.batch_code = batchVal;
+      if (splitChoice === 'split') payload.is_split = true;
+      else if (splitChoice === 'full') payload.is_split = false;
+
+      try {
+        const res = await fetch('/api/inventory-admin/bulk-update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          showToast(data.detail || 'Cập nhật hàng loạt thất bại', true);
+          return;
+        }
+        ids.forEach(id => {
+          if (STATE.edits[id]) {
+            if (modelVal) STATE.edits[id].model_name = modelVal;
+            if (batchVal) STATE.edits[id].batch_code = batchVal;
+            if (splitChoice === 'split') STATE.edits[id].is_split = true;
+            else if (splitChoice === 'full') STATE.edits[id].is_split = false;
+            STATE.edits[id].dirty = false;
+          }
+        });
+        closeModal('bulkEditModal');
+        showToast(`Đã cập nhật ${data.updated_count} máy.`);
+        reloadItems(STATE.page);
+      } catch (e) {
+        showToast('Lỗi kết nối khi cập nhật hàng loạt.', true);
+      }
+    }
+
+    async function bulkChangeStatus(newStatus) {
+      const ids = Array.from(STATE.selectedIds);
+      if (ids.length === 0) return;
+      try {
+        const res = await fetch('/api/inventory-admin/bulk-update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: ids, status: newStatus })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          showToast(data.detail || 'Thao tác thất bại', true);
+          return;
+        }
+        ids.forEach(id => {
+          STATE.selectedIds.delete(id);
+          delete STATE.edits[id];
+        });
+        updateBulkBar();
+        showToast(`Đã cập nhật trạng thái cho ${data.updated_count} máy.`);
+        reloadItems(STATE.page);
+      } catch (e) {
+        showToast('Lỗi kết nối.', true);
+      }
+    }
+
+    function syncSingleItem(id) {
+      STATE.syncTargetIds = [id];
+      renderSyncConfirmModal();
+    }
+
+    function openSyncConfirmModal() {
+      const ids = Array.from(STATE.selectedIds);
+      if (ids.length === 0) return;
+      STATE.syncTargetIds = ids;
+      renderSyncConfirmModal();
+    }
+
+    async function renderSyncConfirmModal() {
+      const targetItems = STATE.syncTargetIds
+        .map(id => STATE.items.find(x => x.id === id))
+        .filter(Boolean);
+
+      if (targetItems.length === 0) return;
+
+      // 1. Mở modal ngay với trạng thái "đang kiểm tra"
+      document.getElementById('syncModalTitle').textContent = 'Đang kiểm tra trạng thái đồng bộ...';
+      document.getElementById('syncModalBody').innerHTML =
+        '<div class="empty-state">Đang đối chiếu lịch sử đẩy Base của các máy đã chọn...</div>';
+      document.getElementById('syncModalFooter').innerHTML =
+        '<button type="button" class="btn" onclick="closeModal(\'syncModal\')">Hủy</button>';
+      openModal('syncModal');
+
+      // 2. Gọi precheck để biết máy nào đã đẩy Base trước đó
+      STATE.precheckMap = {};
+      STATE.precheckBatches = [];
+      STATE.hasSyncedTarget = false;
+      try {
+        const res = await fetch('/api/inventory-admin/sync-precheck', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: STATE.syncTargetIds })
+        });
+        const d = await res.json();
+        if (d.ok) {
+          (d.items || []).forEach(it => { STATE.precheckMap[String(it.serial_id)] = it; });
+          STATE.precheckBatches = d.batches || [];
+          STATE.hasSyncedTarget = Number((d.summary || {}).synced || 0) > 0;
+        }
+      } catch (e) {
+        console.warn('Không kiểm tra được lịch sử đồng bộ:', e);
+      }
+
+      let totalCards = 0;
+      let syncedCount = 0;
+      const missingModels = [];
+      const previewRowsHtml = targetItems.map(item => {
+        const ed = STATE.edits[item.id] || {};
+        const model = (ed.model_name || item.model_name || '').trim();
+        if (!model) missingModels.push(item.serial_number);
+        const cardsCount = ed.is_split ? 2 : 1;
+        totalCards += cardsCount;
+
+        const pk = STATE.precheckMap[String(item.id)] || {};
+        let statusHtml = '';
+        if (pk.synced) {
+          syncedCount += 1;
+          const parts = (pk.parts || []).map(p => p.label).join(' + ');
+          statusHtml = `
+            <div style="margin-top:4px; padding:4px 7px; border-radius:6px; background:#fef3c7; color:#92400e; font-size:11.5px;">
+              ⚠ <b>ĐÃ ĐỒNG BỘ TRƯỚC ĐÓ</b>${parts ? ` (${escapeHtml(parts)})` : ''}
+              ${pk.synced_at ? ` • ${escapeHtml(pk.synced_at)}` : ''}${pk.synced_by ? ` • bởi ${escapeHtml(pk.synced_by)}` : ''}
+            </div>`;
+        } else if (pk.status_verified) {
+          statusHtml = `
+            <div style="margin-top:4px; padding:4px 7px; border-radius:6px; background:#fef3c7; color:#92400e; font-size:11.5px;">
+              ⚠ Máy đang ở trạng thái <b>Đã đẩy Base</b> nhưng không tìm thấy bản ghi đồng bộ — kiểm tra Base trước khi đẩy lại.
+            </div>`;
+        } else {
+          statusHtml = '<div style="margin-top:4px; font-size:11.5px; color:#059669;">✓ Chưa đẩy Base lần nào</div>';
+        }
+
+        return `
+          <div style="padding:7px 9px; border:1px solid ${pk.synced ? '#f59e0b' : 'var(--border)'}; border-radius:8px; background:${pk.synced ? '#fffbeb' : '#f8fafc'};">
+            <div style="font-weight:700; font-size:12.5px;">
+              ${escapeHtml(item.serial_number)} — ${model ? escapeHtml(model) : '<span style="color:#dc2626;">Thiếu Model!</span>'}
+            </div>
+            <div style="font-size:11.5px; color:var(--text-sub); margin-top:2px;">
+              ${ed.is_split
+                ? `Tạo 2 thẻ: <b>${escapeHtml(item.entry_date_prefix)} ${escapeHtml(model)} ( Đầu phun )</b> &amp; <b>( Cơ máy )</b>`
+                : `Tạo 1 thẻ: <b>${escapeHtml(item.entry_date_prefix)} ${escapeHtml(model)}</b>`}
+              • Counter: <b>${escapeHtml(ed.counter_date || item.default_counter_date)}</b>
+            </div>
+            ${statusHtml}
+          </div>
+        `;
+      }).join('');
+
+      // 3. Cảnh báo theo lô
+      const batchWarnHtml = (STATE.precheckBatches || [])
+        .filter(b => Number(b.synced) > 0)
+        .map(b => `
+          <div style="background:#fff7ed; border:1px solid #fdba74; color:#9a3412; padding:7px 9px; border-radius:8px; font-size:12px;">
+            Lô <b>${escapeHtml(b.batch_code)}</b>: <b>${b.synced}/${b.total}</b> máy đã đẩy Base
+            ${b.last_synced_at ? `• lần cuối ${escapeHtml(b.last_synced_at)}` : ''}${b.last_synced_by ? ` bởi ${escapeHtml(b.last_synced_by)}` : ''}
+          </div>`).join('');
+
+      document.getElementById('syncModalTitle').textContent =
+        `Đẩy ${targetItems.length} máy (${totalCards} thẻ) lên Base`;
+
+      document.getElementById('syncModalBody').innerHTML = `
+        ${missingModels.length > 0 ? `
+          <div style="background:#fee2e2; border:1px solid #ef4444; color:#991b1b; padding:8px 10px; border-radius:8px; font-size:12.5px;">
+            Có <strong>${missingModels.length}</strong> máy chưa nhập tên Model (${escapeHtml(missingModels.join(', '))}). Vui lòng nhập Model trước khi đẩy!
+          </div>
+        ` : ''}
+        ${syncedCount > 0 ? `
+          <div style="background:#fef3c7; border:1px solid #f59e0b; color:#78350f; padding:9px 11px; border-radius:8px; font-size:12.5px;">
+            <b>${syncedCount} máy đã được đồng bộ Base trước đó.</b>
+            Hệ thống sẽ <b>bỏ qua</b> các máy này để tránh tạo thẻ trùng. Chỉ đẩy lại nếu bạn chắc chắn thẻ trên Base đã bị xóa.
+            <label style="display:flex; align-items:flex-start; gap:8px; margin-top:7px; cursor:pointer;">
+              <input type="checkbox" id="chkForceResync" class="chk" onchange="toggleForceResync(this.checked)">
+              <span style="font-size:12px;">Tôi hiểu và muốn <b>đẩy lại</b> ${syncedCount} máy này (sẽ tạo thẻ trùng trên Base)</span>
+            </label>
+          </div>
+        ` : ''}
+        ${batchWarnHtml ? `<div style="display:flex; flex-direction:column; gap:6px;">${batchWarnHtml}</div>` : ''}
+        <div style="font-size:12.5px; color:var(--text-sub);">
+          Hệ thống sẽ gọi API tạo vào giai đoạn <strong>Tiếp Nhận Thiết Bị</strong> của quy trình <strong>DỌN MÁY Version 2</strong> và chuyển trạng thái sang <strong>Đã đẩy Base</strong>:
+        </div>
+        <div style="display:flex; flex-direction:column; gap:6px; max-height:280px; overflow-y:auto;">
+          ${previewRowsHtml}
+        </div>
+      `;
+
+      document.getElementById('syncModalFooter').innerHTML = `
+        <button type="button" class="btn" onclick="closeModal('syncModal')">Hủy</button>
+        <button
+          type="button"
+          class="btn btn-primary"
+          id="btnConfirmPushBase"
+          ${missingModels.length > 0 || syncedCount > 0 ? 'disabled' : ''}
+          onclick="executePushToBase()"
+        >Xác nhận đẩy (${totalCards} thẻ)</button>
+      `;
+    }
+
+    function toggleForceResync(checked) {
+      const btn = document.getElementById('btnConfirmPushBase');
+      if (!btn) return;
+      btn.disabled = !checked;
+      btn.textContent = checked ? 'Đẩy lại (tạo thẻ trùng)' : 'Xác nhận đẩy';
+    }
+
+    async function executePushToBase() {
+      const forceBox = document.getElementById('chkForceResync');
+      const force = Boolean(forceBox && forceBox.checked);
+
+      if (STATE.hasSyncedTarget && !force) {
+        showToast('Có máy đã đồng bộ trước đó. Tick ô xác nhận nếu thực sự muốn đẩy lại.', true);
+        return;
+      }
+
+      const btn = document.getElementById('btnConfirmPushBase');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Đang đồng bộ lên Base...';
+      }
+
+      const payloadItems = STATE.syncTargetIds.map(id => {
+        const item = STATE.items.find(x => x.id === id) || {};
+        const ed = STATE.edits[id] || {};
+        return {
+          serial_id: id,
+          model_name: (ed.model_name || item.model_name || '').trim(),
+          printer_id: ed.printer_id ?? item.printer_id ?? null,
+          batch_code: (ed.batch_code ?? item.batch_code ?? '').trim() || null,
+          is_split: Boolean(ed.is_split),
+          counter_date: (ed.counter_date || item.default_counter_date || '').trim(),
+          remember_split_rule: true
+        };
+      });
+
+      try {
+        const res = await fetch('/api/inventory-admin/sync-base', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items: payloadItems, force })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          showToast(data.detail || 'Đẩy đồng bộ thất bại', true);
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = 'Thử lại';
+          }
+          return;
+        }
+
+        const rowsHtml = (data.results || []).map(r => {
+          const warnHtml = (r.warnings && r.warnings.length)
+            ? `<div style="margin-top:3px; font-size:11.5px; color:#92400e;">⚠ ${escapeHtml(r.warnings.join(' | '))}</div>`
+            : '';
+          if (r.ok && r.skipped) {
+            const parts = (r.already_parts || []).map(p => `${p.label}${p.synced_at ? ' • ' + p.synced_at : ''}`).join(' | ');
+            return `<div style="padding:6px 8px; border-radius:7px; background:#e0f2fe; color:#075985; font-size:12px;">
+              ⏭ <strong>${escapeHtml(r.serial_number)}</strong>: đã đồng bộ trước đó, bỏ qua${parts ? `<div style="font-size:11px; margin-top:2px;">${escapeHtml(parts)}</div>` : ''}${warnHtml}</div>`;
+          }
+          if (r.ok) {
+            const cardNames = (r.cards || []).map(c => c.job_name).join(' + ');
+            return `<div style="padding:6px 8px; border-radius:7px; background:#d1fae5; color:#065f46; font-size:12px;">
+              ✓ <strong>${escapeHtml(r.serial_number)}</strong>: ${escapeHtml(cardNames)}${warnHtml}</div>`;
+          }
+          return `<div style="padding:6px 8px; border-radius:7px; background:#fee2e2; color:#991b1b; font-size:12px;">
+            ✕ <strong>${escapeHtml(r.serial_number || r.serial_id)}</strong>: ${escapeHtml(r.error || 'Lỗi không xác định')}${warnHtml}</div>`;
+        }).join('');
+
+        const skipped = Number(data.skipped_count || 0);
+        document.getElementById('syncModalTitle').textContent =
+          `Kết quả: ${data.success_count} tạo mới / ${skipped} đã có trước đó / ${data.failed_count} lỗi`;
+        const configErrHtml = data.config_error
+          ? `<div style="background:#fef3c7; border:1px solid #f59e0b; color:#78350f; padding:9px 11px; border-radius:8px; font-size:12.5px;">
+               <b>Lỗi cấu hình Base:</b> ${escapeHtml(data.config_error)}
+               <div style="margin-top:4px;">Mở <b>Cấu hình Base</b> để sửa Access Token v2 / username rồi đẩy lại.</div>
+             </div>`
+          : '';
+        document.getElementById('syncModalBody').innerHTML = `
+          ${configErrHtml}
+          <div style="display:flex; flex-direction:column; gap:6px; max-height:300px; overflow-y:auto;">
+            ${rowsHtml}
+          </div>
+        `;
+        document.getElementById('syncModalFooter').innerHTML = `
+          <button type="button" class="btn btn-primary" onclick="closeModal('syncModal')">Hoàn tất</button>
+        `;
+
+        (data.results || []).forEach(r => {
+          if (r.ok) {
+            STATE.selectedIds.delete(r.serial_id);
+            delete STATE.edits[r.serial_id];
+          }
+        });
+        updateBulkBar();
+        reloadItems(STATE.page);
+      } catch (e) {
+        showToast('Lỗi mạng khi đẩy đồng bộ lên Base.', true);
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Thử lại';
+        }
+      }
+    }
+
+    function buildExportMaps() {
+      const split_map = {};
+      const counter_map = {};
+      const model_map = {};
+      Object.entries(STATE.edits).forEach(([id, ed]) => {
+        split_map[id] = Boolean(ed.is_split);
+        if (ed.counter_date) counter_map[id] = ed.counter_date;
+        if (ed.model_name) model_map[id] = ed.model_name;
+      });
+      return { split_map, counter_map, model_map };
+    }
+
+    async function downloadExcelWithPayload(payload) {
+      try {
+        const res = await fetch('/api/inventory-admin/export-base-excel', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          showToast(err.detail || 'Xuất Excel thất bại', true);
+          return;
+        }
+        const blob = await res.blob();
+        const disposition = res.headers.get('Content-Disposition') || '';
+        const match = disposition.match(/filename="?([^"]+)"?/i);
+        const fileName = match ? match[1] : `Import_DonMay_Base_{{ base_workflow_id }}.xlsx`;
+
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.URL.revokeObjectURL(url);
+        showToast('Đã tải file Excel chuẩn Import Base.');
+      } catch (e) {
+        showToast('Lỗi tải file Excel.', true);
+      }
+    }
+
+    function exportExcelSelected() {
+      const ids = Array.from(STATE.selectedIds);
+      if (ids.length === 0) return;
+      downloadExcelWithPayload({ ids, ...buildExportMaps() });
+    }
+
+    function exportExcelFiltered() {
+      const batch = document.getElementById('filterBatch').value || null;
+      downloadExcelWithPayload({
+        status: STATE.status,
+        batch_code: batch,
+        ...buildExportMaps()
+      });
+    }
+
+    async function openConfigModal() {
+      try {
+        const res = await fetch('/api/inventory-admin/config');
+        const data = await res.json();
+        if (data.ok) {
+          document.getElementById('cfgWorkflowId').value = data.workflow_id || 19844;
+          if (data.webhook_create_url) {
+            document.getElementById('cfgCreateUrl').value = data.webhook_create_url;
+          }
+          document.getElementById('cfgCreatorUsername').value = data.creator_username || '';
+          document.getElementById('cfgAssigneeUsername').value = data.username || '';
+        }
+      } catch (e) {}
+      openModal('configModal');
+    }
+
+    // ===== LỊCH SỬ ĐỒNG BỘ THEO LÔ =====
+    let _syncHistoryTimer = null;
+
+    function openSyncHistory() {
+      openModal('syncHistoryModal');
+      loadSyncHistory();
+    }
+
+    function loadSyncHistory() {
+      clearTimeout(_syncHistoryTimer);
+      _syncHistoryTimer = setTimeout(_fetchSyncHistory, 250);
+    }
+
+    async function _fetchSyncHistory() {
+      const body = document.getElementById('syncHistoryBody');
+      const q = (document.getElementById('syncHistorySearch').value || '').trim();
+      body.innerHTML = '<div class="empty-state">Đang tải lịch sử đồng bộ...</div>';
+      try {
+        const res = await fetch('/api/inventory-admin/sync-batches?limit=200' + (q ? '&q=' + encodeURIComponent(q) : ''));
+        const data = await res.json();
+        if (!data.ok || !(data.batches || []).length) {
+          body.innerHTML = '<div class="empty-state">Chưa có lô nào được đẩy lên Base.</div>';
+          return;
+        }
+        const rows = data.batches.map(b => `
+          <tr style="border-bottom:1px solid #e2e8f0;">
+            <td style="padding:7px 6px; font-weight:700; font-size:12.5px;">${escapeHtml(b.batch_code)}</td>
+            <td style="padding:7px 6px; text-align:center; font-size:12.5px;">${b.serial_count}</td>
+            <td style="padding:7px 6px; text-align:center; font-size:12.5px;">${b.cards}</td>
+            <td style="padding:7px 6px; font-size:12px; color:var(--text-sub);">${escapeHtml(b.last_synced_at || '-')}</td>
+            <td style="padding:7px 6px; font-size:12px; color:var(--text-sub);">${escapeHtml(b.last_synced_by || '-')}</td>
+          </tr>`).join('');
+        body.innerHTML = `
+          <div style="font-size:12px; color:var(--text-sub); margin-bottom:6px;">
+            Tổng <b>${data.batches.length}</b> lô đã đẩy Base. Đây là dữ liệu đối chiếu để tránh đẩy trùng.
+          </div>
+          <div style="overflow-x:auto;">
+            <table style="width:100%; border-collapse:collapse;">
+              <thead>
+                <tr style="background:#0f172a; color:#fff; font-size:11.5px;">
+                  <th style="padding:6px; text-align:left;">Mã lô</th>
+                  <th style="padding:6px;">Số máy</th>
+                  <th style="padding:6px;">Số thẻ</th>
+                  <th style="padding:6px;">Lần cuối</th>
+                  <th style="padding:6px;">Người đẩy</th>
+                </tr>
+              </thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>`;
+      } catch (e) {
+        body.innerHTML = '<div class="empty-state">Không tải được lịch sử đồng bộ.</div>';
+      }
+    }
+
+    async function saveBaseConfig() {
+      const urlVal = document.getElementById('cfgCreateUrl').value.trim();
+      const wfId = parseInt(document.getElementById('cfgWorkflowId').value || '19844', 10);
+      const secretVal = document.getElementById('cfgSharedSecret').value.trim();
+      const creatorVal = document.getElementById('cfgCreatorUsername').value.trim().replace(/^@/, '');
+      const assigneeVal = document.getElementById('cfgAssigneeUsername').value.trim().replace(/^@/, '');
+      if (!urlVal) {
+        showToast('Vui lòng nhập Access Token hoặc URL API của Base.vn', true);
+        return;
+      }
+      if (!creatorVal) {
+        showToast('Cần username tài khoản Base khi gọi API (Base không có phiên đăng nhập để tự lấy người tạo).', true);
+        return;
+      }
+      try {
+        const res = await fetch('/api/inventory-admin/config/base-url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            webhook_create_url: urlVal,
+            workflow_id: wfId,
+            shared_secret: secretVal,
+            creator_username: creatorVal,
+            username: assigneeVal || creatorVal
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          showToast(data.detail || 'Lưu cấu hình thất bại', true);
+          return;
+        }
+        document.getElementById('configBanner').style.display = 'none';
+        closeModal('configModal');
+        showToast('Đã lưu URL API tạo Base thành công.');
+      } catch (e) {
+        showToast('Lỗi kết nối khi lưu cấu hình.', true);
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      await loadPrinterCatalog();
+      await reloadItems(1);
+    });
+  </script>
+</body>
+</html>

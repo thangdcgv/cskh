@@ -923,13 +923,16 @@ async def receive_base_webhook(request: Request, bg_tasks: BackgroundTasks):
         workflow_install = str(
             settings.get("workflow_install_id") or settings.get("workflow_install") or "18191"
         ).strip()
+        workflow_cleaning = str(
+            settings.get("base_cleaning_workflow_id") or settings.get("workflow_cleaning_id") or "19844"
+        ).strip()
         # Nếu là quy trình Kho/Giao nhận hoặc thiếu workflow_id: gọi thêm Base API /job/get để lấy full gen_prev + custom_fields
         need_api_enrich = (
             not workflow_id
             or workflow_id in {workflow_storage, workflow_delivery}
             or not (payload.get("gen_prev") or payload.get("parent_id") or job_data.get("gen_prev"))
         )
-        if need_api_enrich and workflow_id not in {workflow_repair, workflow_install}:
+        if need_api_enrich and workflow_id not in {workflow_repair, workflow_install, workflow_cleaning}:
             preferred = (
                 ["storage", "delivery", "repair"]
                 if workflow_id != workflow_delivery
@@ -1083,7 +1086,13 @@ async def receive_base_webhook(request: Request, bg_tasks: BackgroundTasks):
                 "code": install_ref,
                 "stage_name": stage_name or "Thông tin đơn",
             }
-
+        if workflow_id == workflow_cleaning:
+            return {
+                "status": "ignored",
+                "message": "Quy trình Dọn máy (19844) xử lý độc lập, không ghi vào repairs.",
+                "workflow_id": workflow_id,
+                "code": None,
+            }
         # 5. Tìm phiếu đã tồn tại trong CSDL (Siết chặt liên kết để tránh cướp phiếu cũ qua SĐT)
         related_ids = collect_related_job_ids(payload, job_id, job_data)
         if scanned_source_job:

@@ -215,6 +215,7 @@ def extract_user_from_session(request: Request) -> Optional[Dict[str, Any]]:
         "email": user_email,
         "user_email": user_email,
         "username": request.session.get("username", ""),
+        "base_username": str(request.session.get("base_username") or "").strip().lstrip("@"),
         "ho_ten": ho_ten,
         "name": ho_ten,
         "role": role,
@@ -226,9 +227,11 @@ def extract_user_from_session(request: Request) -> Optional[Dict[str, Any]]:
 
 
 async def verify_active_session(user_id: str, session_token: str) -> bool:
+    db_client = supabase_admin or supabase
+
     def _check():
         res = (
-            supabase_admin.table("user_sessions")
+            db_client.table("user_sessions")
             .select("id")
             .eq("user_id", user_id)
             .eq("app_code", APP_CODE)
@@ -249,11 +252,7 @@ async def require_login(request: Request) -> Dict[str, Any]:
     user = extract_user_from_session(request)
     if not user:
         raise AuthRequiredError("no_session")
-    try:
-        valid = await verify_active_session(user["auth_id"], user["session_token"])
-    except DatabaseConnectionError:
-        request.session.clear()
-        raise
+    valid = await verify_active_session(user["auth_id"], user["session_token"])
     if not valid:
         request.session.clear()
         raise AuthRequiredError("session_expired")
@@ -406,10 +405,11 @@ async def login(
     auth_id = str(auth_res.user.id)
 
     # BƯỚC 2: Lấy profile từ Center Hub (quan_tri_vien) & đồng bộ session
+    db_client = supabase_admin or supabase
     try:
         def _fetch_profile():
             return (
-                supabase_admin.table("quan_tri_vien")
+                db_client.table("quan_tri_vien")
                 .select("*")
                 .eq("auth_id", auth_id)
                 .limit(1)
@@ -419,6 +419,7 @@ async def login(
         profile_res = await run_in_threadpool(_fetch_profile)
 
         username = login_email.split("@")[0]
+        base_username = ""
         ho_ten = "Quản trị viên"
         role = "user"
         department = "KTSC"
@@ -426,6 +427,7 @@ async def login(
         if profile_res and profile_res.data:
             info = profile_res.data[0]
             username = info.get("username") or username
+            base_username = str(info.get("base_username") or "").strip().lstrip("@")
             ho_ten = info.get("ho_ten") or info.get("name") or ho_ten
             role = _normalize_role(info.get("role", "user"))
             department = (
@@ -482,6 +484,7 @@ async def login(
             "session_token": new_session_token,
             "user_email": auth_res.user.email or login_email,
             "username": username,
+            "base_username": base_username,
             "ho_ten": ho_ten,
             "role": role,
             "department": department,
@@ -649,7 +652,8 @@ async def update_password_submit(
             status_code=400,
         )
     try:
-        user_res = await run_in_threadpool(supabase_admin.auth.get_user, token)
+        auth_client = _create_isolated_auth_client()
+        user_res = await run_in_threadpool(auth_client.auth.get_user, token)
         if not user_res or not user_res.user:
             raise ValueError("Token không hợp lệ")
         target_uid = str(user_res.user.id)
@@ -658,17 +662,12 @@ async def update_password_submit(
             target_uid,
             {"password": new_password},
         )
+        db_client = supabase_admin or supabase
         await run_in_threadpool(
-            lambda: supabase_admin.table("user_sessions")
+            lambda: db_client.table("user_sessions")
             .delete()
             .eq("user_id", target_uid)
-            .eq("app_code", APP_CODE)
             .execute()
-        )
-        return render_template(
-            request,
-            "update_password.html",
-            {"error": None, "success": "Đặt lại mật khẩu thành công!", "access_token": None},
         )
     except Exception as e:
         logger.error(f"UPDATE PASSWORD ERROR: {e}")

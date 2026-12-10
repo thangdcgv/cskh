@@ -4,14 +4,12 @@ import json
 import logging
 import re
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from concurrent.futures import ThreadPoolExecutor
 from pydantic import BaseModel, ConfigDict, Field
 import httpx
 
@@ -44,7 +42,6 @@ TABLE_SYNC = "inventory_base_sync"
 TABLE_RULES = "inventory_model_rules"
 TABLE_PRINTERS = "list_printer"
 ALLOWED_STATUSES = {"pending", "verified", "rejected", "completed"}
-logger = logging.getLogger("uvicorn.error")
 BASE_WORKFLOW_API_URL = "https://workflow.base.vn/extapi/v1"
 DEFAULT_WORKFLOW_ID = 19844
 
@@ -72,6 +69,19 @@ router = APIRouter(prefix="/api/inventory-admin", tags=["Inventory Admin"])
 page_router = APIRouter(tags=["Inventory Admin Page"])
 
 _config_cache: Dict[str, Any] = {"data": {}, "expires_at": 0.0}
+_rules_cache: Dict[str, Any] = {"data": {}, "expires_at": 0.0}
+_printers_cache: Dict[str, Any] = {"data": [], "expires_at": 0.0}
+_counts_cache: Dict[str, Any] = {"data": None, "expires_at": 0.0}
+_batches_cache: Dict[str, Any] = {"data": None, "expires_at": 0.0}
+_sync_table_has_synced_at: Optional[bool] = None
+
+def _invalidate_inventory_caches(*, rules: bool = False, counts: bool = False, batches: bool = False) -> None:
+    if rules:
+        _rules_cache["expires_at"] = 0.0
+    if counts:
+        _counts_cache["expires_at"] = 0.0
+    if batches:
+        _batches_cache["expires_at"] = 0.0
 
 
 # ==================== SCHEMAS ====================
@@ -258,7 +268,11 @@ def _get_base_cleaning_config(force_refresh: bool = False) -> Dict[str, Any]:
     return cfg
 
 
-def _load_model_rules_map() -> Dict[str, bool]:
+def _load_model_rules_map(force_refresh: bool = False) -> Dict[str, bool]:
+    now = time.time()
+    if not force_refresh and _rules_cache["expires_at"] > now and _rules_cache["data"]:
+        return dict(_rules_cache["data"])
+
     rules_map: Dict[str, bool] = {}
     try:
         res = _db().table(TABLE_RULES).select("model_key, is_split").execute()
@@ -268,6 +282,9 @@ def _load_model_rules_map() -> Dict[str, bool]:
                 rules_map[mk] = bool(r.get("is_split"))
     except Exception as exc:
         logger.warning(f"Bảng {TABLE_RULES} chưa sẵn sàng, dùng bộ nhận diện từ khóa mặc định: {exc}")
+
+    _rules_cache["data"] = dict(rules_map)
+    _rules_cache["expires_at"] = now + 60.0
     return rules_map
 
 
@@ -286,6 +303,7 @@ def _upsert_model_rule(model_name: str, is_split: bool, actor_name: str) -> None
             },
             on_conflict="model_key",
         ).execute()
+        _invalidate_inventory_caches(rules=True)
     except Exception as exc:
         logger.warning(f"Không lưu được quy tắc tách model '{model_name}': {exc}")
 
@@ -596,18 +614,25 @@ async def inventory_admin_page(
         )
 
     cfg = await asyncio.to_thread(_get_base_cleaning_config)
+    user_base_username = str(user.get("base_username") or "").strip().lstrip("@")
+    default_creator = str(cfg.get("creator_username") or cfg.get("username") or "").strip().lstrip("@")
+    effective_creator = user_base_username or default_creator
+    effective_assignee = str(cfg.get("username") or effective_creator).strip().lstrip("@")
+
     return templates.TemplateResponse(
         request=request,
         name="inventory_admin.html",
         context={
             "current_user": user,
+            "active_page": "inventory_manage",
             "actor_name": _get_actor_name(user),
             "is_admin": _is_admin_user(user),
             "base_workflow_id": cfg.get("workflow_id", DEFAULT_WORKFLOW_ID),
             "has_base_create_url": bool(cfg.get("webhook_create_url")),
-            "has_base_username": bool(
-                (cfg.get("creator_username") or cfg.get("username") or "").strip()
-            ),
+            "user_base_username": user_base_username,
+            "effective_base_creator": effective_creator,
+            "effective_base_assignee": effective_assignee,
+            "has_base_username": bool(effective_creator),
             "session": getattr(request, "session", {}),
         },
     )
@@ -617,22 +642,28 @@ async def inventory_admin_page(
 @router.get("/printers")
 async def get_printer_catalog(user: dict = Depends(get_current_user)):
     def _fetch():
-        printers: List[Dict[str, Any]] = []
-        try:
-            res = _db().table(TABLE_PRINTERS).select("*").limit(500).execute()
-            for row in res.data or []:
-                label = (
-                    row.get("name")
-                    or row.get("model_name")
-                    or row.get("ten_may")
-                    or row.get("title")
-                    or ""
-                ).strip()
-                if label:
-                    printers.append({"id": row.get("id"), "name": label})
-            printers.sort(key=lambda x: x["name"].lower())
-        except Exception as exc:
-            logger.warning(f"Không tải được danh mục {TABLE_PRINTERS}: {exc}")
+        now = time.time()
+        if _printers_cache["expires_at"] > now and _printers_cache["data"]:
+            printers = list(_printers_cache["data"])
+        else:
+            printers = []
+            try:
+                res = _db().table(TABLE_PRINTERS).select("*").limit(500).execute()
+                for row in res.data or []:
+                    label = (
+                        row.get("name")
+                        or row.get("model_name")
+                        or row.get("ten_may")
+                        or row.get("title")
+                        or ""
+                    ).strip()
+                    if label:
+                        printers.append({"id": row.get("id"), "name": label})
+                printers.sort(key=lambda x: x["name"].lower())
+                _printers_cache["data"] = list(printers)
+                _printers_cache["expires_at"] = now + 300.0
+            except Exception as exc:
+                logger.warning(f"Không tải được danh mục {TABLE_PRINTERS}: {exc}")
 
         rules_map = _load_model_rules_map()
         return {"printers": printers, "rules_map": rules_map}
@@ -724,124 +755,121 @@ async def list_inventory_items(
     user: dict = Depends(get_current_user),
 ):
     def _query():
+        global _sync_table_has_synced_at
         db = _db()
-        rules_map = _load_model_rules_map()
+        now = time.time()
 
-        # 1. Đếm số lượng theo từng trạng thái cho 4 tab
-        counts = {"pending": 0, "verified": 0, "completed": 0, "rejected": 0, "all": 0}
-        for st in ("pending", "verified", "completed", "rejected"):
+        def _get_counts() -> Dict[str, int]:
+            if _counts_cache["expires_at"] > now and _counts_cache["data"]:
+                return dict(_counts_cache["data"])
+            c = {"pending": 0, "verified": 0, "completed": 0, "rejected": 0, "all": 0}
+            for st in ("pending", "verified", "completed", "rejected"):
+                try:
+                    c_res = db.table(TABLE_SERIALS).select("id", count="exact").eq("status", st).limit(1).execute()
+                    c[st] = int(c_res.count or 0)
+                except Exception:
+                    c[st] = 0
+            c["all"] = sum(c[k] for k in ("pending", "verified", "completed", "rejected"))
+            _counts_cache["data"] = dict(c)
+            _counts_cache["expires_at"] = time.time() + 15.0
+            return c
+
+        def _get_batch_codes() -> List[str]:
+            if _batches_cache["expires_at"] > now and _batches_cache["data"] is not None:
+                return list(_batches_cache["data"])
+            codes: List[str] = []
             try:
-                c_res = (
+                b_res = (
                     db.table(TABLE_SERIALS)
-                    .select("id", count="exact")
-                    .eq("status", st)
-                    .limit(1)
+                    .select("batch_code")
+                    .not_.is_("batch_code", "null")
+                    .order("created_at", desc=True)
+                    .limit(150)
                     .execute()
                 )
-                counts[st] = int(c_res.count or 0)
+                seen_b = set()
+                for r in b_res.data or []:
+                    bc = str(r.get("batch_code") or "").strip()
+                    if bc and bc not in seen_b:
+                        seen_b.add(bc)
+                        codes.append(bc)
+                _batches_cache["data"] = list(codes)
+                _batches_cache["expires_at"] = time.time() + 30.0
             except Exception:
-                counts[st] = 0
-        counts["all"] = sum(counts[k] for k in ("pending", "verified", "completed", "rejected"))
-
-        # 2. Lấy danh sách batch_code gần đây để lọc nhanh
-        batch_codes: List[str] = []
-        try:
-            b_res = (
-                db.table(TABLE_SERIALS)
-                .select("batch_code")
-                .not_.is_("batch_code", "null")
-                .order("created_at", desc=True)
-                .limit(200)
-                .execute()
-            )
-            seen_b = set()
-            for r in b_res.data or []:
-                bc = str(r.get("batch_code") or "").strip()
-                if bc and bc not in seen_b:
-                    seen_b.add(bc)
-                    batch_codes.append(bc)
-        except Exception:
-            pass
-
-        # 3. Truy vấn chính trên public.inventory_serials
-        query = db.table(TABLE_SERIALS).select("*", count="exact")
-
-        if status_filter and status_filter != "all" and status_filter in ALLOWED_STATUSES:
-            query = query.eq("status", status_filter)
-
-        if batch_code and batch_code.strip():
-            query = query.eq("batch_code", batch_code.strip())
-
-        if scan_source and scan_source.strip():
-            query = query.eq("scan_source", scan_source.strip())
-
-        if date_from and date_from.strip():
-            try:
-                d_from = datetime.strptime(date_from.strip(), "%Y-%m-%d").replace(tzinfo=VN_TZ)
-                query = query.gte("created_at", d_from.astimezone(timezone.utc).isoformat())
-            except ValueError:
                 pass
+            return codes
 
-        if date_to and date_to.strip():
-            try:
-                d_to = (
-                    datetime.strptime(date_to.strip(), "%Y-%m-%d").replace(tzinfo=VN_TZ)
-                    + timedelta(days=1)
-                )
-                query = query.lt("created_at", d_to.astimezone(timezone.utc).isoformat())
-            except ValueError:
-                pass
+        def _get_main_rows():
+            query = db.table(TABLE_SERIALS).select("*", count="exact")
+            if status_filter and status_filter != "all" and status_filter in ALLOWED_STATUSES:
+                query = query.eq("status", status_filter)
+            if batch_code and batch_code.strip():
+                query = query.eq("batch_code", batch_code.strip())
+            if scan_source and scan_source.strip():
+                query = query.eq("scan_source", scan_source.strip())
+            if date_from and date_from.strip():
+                try:
+                    d_from = datetime.strptime(date_from.strip(), "%Y-%m-%d").replace(tzinfo=VN_TZ)
+                    query = query.gte("created_at", d_from.astimezone(timezone.utc).isoformat())
+                except ValueError:
+                    pass
+            if date_to and date_to.strip():
+                try:
+                    d_to = datetime.strptime(date_to.strip(), "%Y-%m-%d").replace(tzinfo=VN_TZ) + timedelta(days=1)
+                    query = query.lt("created_at", d_to.astimezone(timezone.utc).isoformat())
+                except ValueError:
+                    pass
+            if q and q.strip():
+                safe_q = re.sub(r"[,%()]", "", q.strip())
+                if safe_q:
+                    query = query.or_(f"serial_number.ilike.%{safe_q}%,model_name.ilike.%{safe_q}%")
 
-        if q and q.strip():
-            safe_q = re.sub(r"[,%()]", "", q.strip())
-            if safe_q:
-                query = query.or_(f"serial_number.ilike.%{safe_q}%,model_name.ilike.%{safe_q}%")
+            offset = (page - 1) * page_size
+            res = query.order("created_at", desc=True).range(offset, offset + page_size - 1).execute()
+            return (res.data or []), int(res.count or len(res.data or []))
 
-        offset = (page - 1) * page_size
-        res = (
-            query.order("created_at", desc=True)
-            .range(offset, offset + page_size - 1)
-            .execute()
-        )
-        rows = res.data or []
-        total_filtered = int(res.count or len(rows))
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            f_rules = pool.submit(_load_model_rules_map)
+            f_counts = pool.submit(_get_counts)
+            f_batches = pool.submit(_get_batch_codes)
+            f_rows = pool.submit(_get_main_rows)
 
-        # 4. Nối dữ liệu đồng bộ từ public.inventory_base_sync
+            rules_map = f_rules.result()
+            counts = f_counts.result()
+            batch_codes = f_batches.result()
+            rows, total_filtered = f_rows.result()
+
         serial_ids = [r["id"] for r in rows if r.get("id")]
         sync_by_serial: Dict[str, List[Dict[str, Any]]] = {}
         if serial_ids:
+            sync_cols = "serial_id, part_type, base_job_name, base_job_id, base_stage, is_base_done, counter_date, synced_at, synced_by"
             try:
-                try:
-                    s_res = (
-                        db.table(TABLE_SYNC)
-                        .select("*")
-                        .in_("serial_id", serial_ids)
-                        .order("synced_at", desc=False)
-                        .execute()
-                    )
-                except Exception:
-                    s_res = db.table(TABLE_SYNC).select("*").in_("serial_id", serial_ids).execute()
+                if _sync_table_has_synced_at is False:
+                    s_res = db.table(TABLE_SYNC).select("serial_id, part_type, base_job_name, base_job_id, base_stage, is_base_done, counter_date").in_("serial_id", serial_ids).execute()
+                else:
+                    try:
+                        s_res = db.table(TABLE_SYNC).select(sync_cols).in_("serial_id", serial_ids).order("synced_at", desc=False).execute()
+                        _sync_table_has_synced_at = True
+                    except Exception:
+                        _sync_table_has_synced_at = False
+                        s_res = db.table(TABLE_SYNC).select("serial_id, part_type, base_job_name, base_job_id, base_stage, is_base_done, counter_date").in_("serial_id", serial_ids).execute()
                 for sr in s_res.data or []:
-                    sid = str(sr.get("serial_id"))
-                    sync_by_serial.setdefault(sid, []).append(sr)
+                    sync_by_serial.setdefault(str(sr.get("serial_id")), []).append(sr)
             except Exception as exc:
                 logger.warning(f"Chưa truy vấn được {TABLE_SYNC}: {exc}")
 
-        # 5. Làm giàu từng bản ghi với thông tin chuẩn hóa cho giao diện
         enriched: List[Dict[str, Any]] = []
         for r in rows:
             sid = str(r.get("id"))
             dt_meta = _format_entry_date_meta(r.get("created_at"))
             model_val = (r.get("model_name") or "").strip()
             sync_records = sync_by_serial.get(sid, [])
-
             if sync_records:
                 is_split = any(sr.get("part_type") in ("head", "body") for sr in sync_records)
                 counter_val = sync_records[0].get("counter_date") or dt_meta["counter_date"]
             else:
                 is_split = _detect_default_split(model_val, rules_map)
                 counter_val = dt_meta["counter_date"]
-
             enriched.append(
                 {
                     **r,
@@ -906,7 +934,7 @@ async def update_single_inventory_item(
 
         if body.remember_split_rule is not None and updated_row.get("model_name"):
             _upsert_model_rule(updated_row["model_name"], body.remember_split_rule, actor)
-
+        _invalidate_inventory_caches(counts=True, batches=True)
         return updated_row
 
     row = await asyncio.to_thread(_update)
@@ -958,7 +986,7 @@ async def bulk_update_inventory_items(
                     if mn and mn.lower() not in seen_models:
                         seen_models.add(mn.lower())
                         _upsert_model_rule(mn, body.is_split, actor)
-
+        _invalidate_inventory_caches(counts=True, batches=True)
         return updated_count
 
     count = await asyncio.to_thread(_bulk)
@@ -1190,8 +1218,11 @@ async def sync_items_to_base(
     cfg = await asyncio.to_thread(_get_base_cleaning_config)
     create_url = (cfg.get("webhook_create_url") or "").strip()
     workflow_id = int(cfg.get("workflow_id") or DEFAULT_WORKFLOW_ID)
-    base_creator_username = (cfg.get("creator_username") or cfg.get("username") or "").strip().lstrip("@")
-    base_assignee_username = (cfg.get("username") or base_creator_username).strip().lstrip("@")
+    user_base_username = str(user.get("base_username") or "").strip().lstrip("@")
+    default_creator = str(cfg.get("creator_username") or cfg.get("username") or "").strip().lstrip("@")
+
+    base_creator_username = user_base_username or default_creator
+    base_assignee_username = str(cfg.get("username") or base_creator_username).strip().lstrip("@")
 
     if not create_url:
         raise HTTPException(
@@ -1472,7 +1503,7 @@ async def sync_items_to_base(
                         "warnings": item_warnings,
                     }
                 )
-
+        _invalidate_inventory_caches(counts=True, batches=True)
         return {
             "success_count": success_count,
             "failed_count": failed_count,

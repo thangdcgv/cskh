@@ -58,6 +58,7 @@ class StandardizeMachineRequest(BaseModel):
     serial_number: Optional[str] = Field(default=None, max_length=120)
     actual_counter: Optional[int] = Field(default=None, ge=0)
     machine_grade: List[str] = Field(default_factory=list)
+    part_status_summary: Optional[str] = Field(default=None, max_length=2000)
     tech_note: Optional[str] = Field(default=None, max_length=2000)
     confirm_ready: bool = Field(default=True)
 

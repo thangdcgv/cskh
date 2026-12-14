@@ -16,30 +16,42 @@ ALLOWED_TERM_TYPES = {"VALID", "INVALID", "NOTE"}
 
 # Danh sách các Key chuẩn dùng cho Base Workflow, System Sync & Trang Bảo hành
 DEFAULT_SYSTEM_KEYS = [
-    # --- System & Base Sync Tokens ---
+    # --- Mã Quy trình Base.vn (5 Workflows) ---
+    {"key": "workflow_repair_id", "value": "18190", "description": "ID quy trình Sửa chữa trên Base.vn"},
+    {"key": "workflow_storage_id", "value": "18720", "description": "ID quy trình Lưu kho trên Base.vn"},
+    {"key": "workflow_delivery_id", "value": "18249", "description": "ID quy trình Giao nhận trên Base.vn"},
+    {"key": "workflow_install_id", "value": "18191", "description": "ID quy trình Kỹ thuật lắp đặt trên Base.vn"},
+    {"key": "base_cleaning_workflow_id", "value": "19844", "description": "ID quy trình DỌN MÁY Version 2 trên Base.vn"},
+
+    # --- API Tokens & Tài khoản Base.vn ---
     {"key": "base_repair_token", "value": "", "description": "API Key / Token cho ứng dụng Sửa chữa (Repair)"},
-    {"key": "base_storage_token", "value": "", "description": "API Key / Token cho ứng dụng Lưu kho (Storage)"},
-    {"key": "base_delivery_token", "value": "", "description": "API Key / Token cho ứng dụng Giao nhận (Delivery)"},
+    {"key": "base_storage_token", "value": "", "description": "API Key / Token riêng cho Lưu kho (nếu tách app)"},
+    {"key": "base_delivery_token", "value": "", "description": "API Key / Token riêng cho Giao nhận (nếu tách app)"},
+    {"key": "base_install_token", "value": "", "description": "API Key / Token riêng cho Kỹ thuật lắp đặt (nếu tách app)"},
     {"key": "base_warranty_token", "value": "", "description": "API Key / Token cho ứng dụng Bảo hành (Warranty)"},
     {"key": "base_recept_token", "value": "", "description": "API Key / Token cho ứng dụng Nhận - Trả (Recept&Return)"},
     {"key": "base_table_token", "value": "", "description": "API Key / Token cho Base Table"},
-    {"key": "workflow_repair_id", "value": "18190", "description": "Workflow ID quy trình Sửa chữa trên Base"},
-    {"key": "workflow_storage_id", "value": "18720", "description": "Workflow ID quy trình Lưu kho trên Base"},
-    {"key": "workflow_delivery_id", "value": "18249", "description": "Workflow ID quy trình Giao nhận trên Base"},
-    {"key": "workflow_install_id", "value": "18191", "description": "Workflow ID quy trình Kỹ thuật lắp đặt trên Base"},
-    {"key": "base_shared_secret", "value": "", "description": "Secret Token xác thực Webhook từ Base gửi về"},
-    {"key": "cache_ttl_seconds", "value": "60", "description": "Thời gian lưu Cache RAM cấu hình (giây)"},
+    {"key": "base_cleaning_webhook_create_url", "value": "", "description": "Token / URL API tạo nhiệm vụ mới trên Base Workflow DỌN MÁY (19844)"},
+    {"key": "base_cleaning_creator_username", "value": "", "description": "Username Base mặc định của người tạo nhiệm vụ Dọn máy (creator_username)"},
+    {"key": "base_cleaning_username", "value": "", "description": "Username Base mặc định của người thực thi nhiệm vụ Dọn máy (username)"},
+
+    # --- Bảo mật Webhook, SMS & Cache ---
+    {"key": "base_shared_secret", "value": "", "description": "Secret Token xác thực Webhook từ Base.vn"},
+    {"key": "base_cleaning_shared_secret", "value": "", "description": "Shared URL secret xác thực webhook riêng cho Dọn máy (19844)"},
+    {"key": "sms_hotline", "value": "0938580406", "description": "Số điện thoại hotline hiển thị trong SMS"},
+    {"key": "tracking_domain", "value": "cskh-nu.vercel.app", "description": "Tên miền trang tra cứu tiến độ đơn hàng"},
+    {"key": "cache_ttl_seconds", "value": "60", "description": "Thời gian cache cấu hình hệ thống (giây)"},
 
     # --- Thông tin Doanh nghiệp & Trang bảo hành công khai ---
-    {"key": "company_name", "value": "CÔNG TY TNHH MÁY IN ĐẠI THÀNH", "description": "Tên công ty hiển thị footer/header"},
+    {"key": "company_name", "value": "CÔNG TY TNHH MÁY IN ĐẠI THÀNH", "description": "Tên công ty/cửa hàng hiển thị trên hệ thống"},
     {"key": "company_address", "value": "29/31 Nguyễn Văn Khối, P. Thông Tây Hội, TP.HCM", "description": "Địa chỉ trụ sở công ty"},
     {"key": "hotline_warranty", "value": "0795570381", "description": "Hotline Kỹ thuật bảo hành"},
     {"key": "hotline_repair", "value": "0795570382", "description": "Hotline Kỹ thuật sửa chữa"},
-    {"key": "hotline_feedback", "value": "0938580406", "description": "Hotline Phản ánh dịch vụ / Quản lý"},
-    {"key": "website_main", "value": "https://www.mayindaithanh.com", "description": "Website chính thức 1"},
-    {"key": "website_sub", "value": "https://www.mayinsaigon.com", "description": "Website chính thức 2"},
-    {"key": "guide_url", "value": "https://printer-guide.onrender.com", "description": "Đường dẫn Thư viện Hướng dẫn & Xử lý lỗi"},
-    {"key": "logo_url", "value": "https://ejbillnpxxiubbiyyaxn.supabase.co/storage/v1/object/public/publicLogo/LOGO.png", "description": "Đường dẫn Logo công ty hiển thị trên giao diện"},
+    {"key": "hotline_feedback", "value": "0938580406", "description": "Hotline Phản ánh dịch vụ"},
+    {"key": "website_main", "value": "https://www.mayindaithanh.com", "description": "Website chính 1"},
+    {"key": "website_sub", "value": "https://www.mayinsaigon.com", "description": "Website chính 2"},
+    {"key": "guide_url", "value": "https://printer-guide.onrender.com", "description": "Đường dẫn thư viện hướng dẫn kỹ thuật"},
+    {"key": "logo_url", "value": "https://ejbillnpxxiubbiyyaxn.supabase.co/storage/v1/object/public/publicLogo/LOGO.png", "description": "Đường dẫn Logo hiển thị"},
 ]
 
 
@@ -121,6 +133,16 @@ async def require_settings_permission(current_user: dict = Depends(get_current_u
         )
     return current_user
 
+def _invalidate_webhook_caches() -> None:
+    """Làm mới cache RAM tại router webhook ngay sau khi admin cập nhật cấu hình."""
+    try:
+        import routers.webhook as wh
+        wh._settings_cache = None
+        wh._settings_updated = 0
+        wh._status_map_cache = None
+        wh._status_map_updated = 0
+    except Exception:
+        pass
 
 # Giữ alias để tương thích nếu có router khác import require_admin
 require_admin = require_settings_permission
@@ -246,7 +268,7 @@ async def initialize_default_settings(current_user: dict = Depends(require_setti
             await asyncio.to_thread(
                 lambda: supabase.table("system_settings").insert(records_to_insert).execute()
             )
-
+        _invalidate_webhook_caches()  # Làm mới cache RAM tại router webhook ngay sau khi admin cập nhật cấu hình.
         return {
             "status": "success",
             "message": f"Đã khởi tạo thành công {len(records_to_insert)} khóa cấu hình mặc định",
@@ -284,7 +306,7 @@ async def update_single_system_config(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Không thể lưu cấu hình"
             )
-
+        _invalidate_webhook_caches()  # Làm mới cache RAM tại router webhook ngay sau khi admin cập nhật cấu hình.
         return {
             "status": "success",
             "message": f"Cập nhật cấu hình `{setting.key}` thành công",
@@ -324,7 +346,7 @@ async def update_bulk_system_configs(
         res = await asyncio.to_thread(
             lambda: supabase.table("system_settings").upsert(records, on_conflict="key").execute()
         )
-
+        _invalidate_webhook_caches()  # Làm mới cache RAM tại router webhook ngay sau khi admin cập nhật cấu hình.
         return {
             "status": "success",
             "message": f"Đã cập nhật {len(records)} cấu hình thành công",
@@ -358,6 +380,7 @@ async def delete_system_config(
         await asyncio.to_thread(
             lambda: supabase.table("system_settings").delete().eq("key", key).execute()
         )
+        _invalidate_webhook_caches()  # Làm mới cache RAM tại router webhook ngay sau khi admin cập nhật cấu hình.
         return {
             "status": "success",
             "message": f"Đã xóa cấu hình `{key}` thành công"
@@ -413,7 +436,7 @@ async def save_status_mapping(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Không thể lưu ánh xạ trạng thái"
             )
-
+        _invalidate_webhook_caches()  # Làm mới cache RAM tại router webhook ngay sau khi admin cập nhật cấu hình.
         return {
             "status": "success",
             "message": f"Đã lưu ánh xạ cho giai đoạn `{mapping.base_stage}` thành công",
@@ -451,7 +474,7 @@ async def save_bulk_status_mappings(
         res = await asyncio.to_thread(
             lambda: supabase.table("status_mappings").upsert(records, on_conflict="base_stage").execute()
         )
-
+        _invalidate_webhook_caches()  # Làm mới cache RAM tại router webhook ngay sau khi admin cập nhật cấu hình.
         return {
             "status": "success",
             "message": f"Đã cập nhật {len(records)} ánh xạ trạng thái thành công",
@@ -485,6 +508,7 @@ async def delete_status_mapping(
         await asyncio.to_thread(
             lambda: supabase.table("status_mappings").delete().eq("id", id).execute()
         )
+        _invalidate_webhook_caches()  # Làm mới cache RAM tại router webhook ngay sau khi admin cập nhật cấu hình.
         return {
             "status": "success",
             "message": f"Đã xóa ánh xạ `{target.data[0]['base_stage']}` thành công"

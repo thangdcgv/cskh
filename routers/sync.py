@@ -88,6 +88,15 @@ async def _reconcile_core(app_name: str) -> dict:
         }
 
     async with lock:
+        token, wf_id = await base_client.get_token_and_wf(app_name)
+        if not token or not wf_id:
+            return {
+                "status": "skipped",
+                "app_name": app_name,
+                "cleaned_count": 0,
+                "message": f"Chưa cấu hình Token hoặc Workflow ID cho [{app_name}], bỏ qua đối soát.",
+            }
+
         # 1. Lấy danh sách Jobs của quy trình hiện tại từ Base
         base_jobs = await base_client.fetch_jobs(app_name)
 
@@ -289,42 +298,94 @@ async def reconcile_tickets(app_name: str = "repair"):
 
 #BỔ SUNG NGÀY 11/12
 @router.post("/cleaning-completed", dependencies=[Depends(get_current_user)])
-async def sync_cleaning_completed_jobs():
-    """Kéo toàn bộ thẻ đang ở giai đoạn Hoàn thành trên Base Workflow 19844 về bảng refurbished_machines."""
-    from routers.webhook import _extract_form_custom_fields, sync_base_cleaning_job_to_refurbished
+async def sync_cleaning_completed_jobs(limit: int = 20):
+    """Kéo bù N thẻ gần nhất (10 / 20 / 50) đã Hoàn thành trên Base Workflow 19844 về bảng refurbished_machines."""
+    from routers.webhook import _extract_form_custom_fields, _norm_vn_text, sync_base_cleaning_job_to_refurbished
 
-    base_jobs = await base_client.fetch_jobs("cleaning")
+    safe_limit = max(5, min(100, int(limit or 20)))
+    base_jobs = await base_client.fetch_jobs("cleaning", max_items=safe_limit)
     if base_jobs is None:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Không thể kết nối Base API (cleaning - 19844) để lấy danh sách máy đã dọn.",
         )
 
-    synced_count = 0
+    # 1. Lấy danh sách base_job_ids đã có trong DB để bỏ qua, không gọi lại /job/get
+    existing_res = await asyncio.to_thread(
+        lambda: supabase.table("refurbished_machines").select("base_job_ids").execute()
+    )
+    already_synced_ids = {
+        str(jid).strip()
+        for row in (existing_res.data or [])
+        for jid in (row.get("base_job_ids") or [])
+        if str(jid).strip()
+    }
+
+    # 2. Lọc sơ bộ: chỉ giữ thẻ chưa đồng bộ và có dấu hiệu đã hoàn thành
+    pending_jobs: List[dict] = []
+    skipped_existing = 0
     ignored_count = 0
+
     for job in base_jobs:
         is_archive = str(job.get("is_archive") or "0").strip().lower()
         state = str(job.get("state") or "").strip().lower()
         if is_archive in {"1", "true"} or state in ARCHIVED_STATES:
+            ignored_count += 1
             continue
 
         job_id = str(job.get("id") or "").strip()
         if not job_id:
+            ignored_count += 1
+            continue
+
+        if job_id in already_synced_ids:
+            skipped_existing += 1
             continue
 
         stage_obj = job.get("stage") if isinstance(job.get("stage"), dict) else {}
         stage_name = str(stage_obj.get("name") or job.get("stage_name") or "").strip()
+        stage_norm = _norm_vn_text(stage_name)
         metatype = str(stage_obj.get("metatype") or job.get("metatype") or "").strip().lower()
-        task_name = str(job.get("name") or job.get("title") or "").strip()
+        finish_at = str(job.get("finish_at") or "0").strip()
+
+        is_explicitly_not_done = (
+            state == "active"
+            and finish_at in {"", "0", "none", "null"}
+            and metatype not in {"done", "finished", "success"}
+            and not any(k in stage_norm for k in ("hoan thanh", "hoan tat", "done"))
+        )
+        if is_explicitly_not_done:
+            ignored_count += 1
+            continue
+
+        pending_jobs.append(job)
+
+    # 3. Chỉ gọi /job/get cho các thẻ mới hoàn thành chưa có trong DB
+    synced_count = 0
+    sem = asyncio.Semaphore(5)
+
+    async def _enrich_and_sync(job: dict) -> dict:
+        job_id = str(job.get("id") or "").strip()
+        async with sem:
+            detail = await base_client.fetch_job_detail(job_id, preferred_apps=["cleaning"])
+        full_job = {**(detail if isinstance(detail, dict) else {}), **job}
+        if isinstance(detail, dict) and isinstance(detail.get("stage"), dict):
+            full_job["stage"] = detail["stage"]
+
+        stage_obj = full_job.get("stage") if isinstance(full_job.get("stage"), dict) else {}
+        stage_name = str(stage_obj.get("name") or full_job.get("stage_name") or "").strip()
+        metatype = str(stage_obj.get("metatype") or full_job.get("metatype") or "").strip().lower()
+        state = str(full_job.get("state") or "").strip().lower()
+        task_name = str(full_job.get("name") or full_job.get("title") or "").strip()
 
         cf_data = {
-            **_extract_form_custom_fields(job),
-            **(job.get("custom_fields") if isinstance(job.get("custom_fields"), dict) else {}),
+            **_extract_form_custom_fields(full_job),
+            **(full_job.get("custom_fields") if isinstance(full_job.get("custom_fields"), dict) else {}),
         }
 
-        res = await sync_base_cleaning_job_to_refurbished(
-            payload=job,
-            job_data=job,
+        return await sync_base_cleaning_job_to_refurbished(
+            payload=full_job,
+            job_data=full_job,
             job_id=job_id,
             task_name=task_name,
             stage_name=stage_name,
@@ -332,15 +393,21 @@ async def sync_cleaning_completed_jobs():
             state=state,
             custom_fields_data=cf_data,
         )
-        if res.get("status") == "success":
-            synced_count += 1
-        else:
-            ignored_count += 1
+
+    if pending_jobs:
+        results = await asyncio.gather(*(_enrich_and_sync(j) for j in pending_jobs))
+        for res in results:
+            if res.get("status") == "success":
+                synced_count += 1
+            else:
+                ignored_count += 1
 
     return {
         "status": "success",
+        "limit": safe_limit,
         "total_fetched": len(base_jobs),
         "synced_count": synced_count,
+        "skipped_existing": skipped_existing,
         "ignored_count": ignored_count,
-        "message": f"Đã đồng bộ {synced_count} thẻ hoàn thành từ Base vào Cột 1 (Máy đã dọn).",
+        "message": f"Đã quét {len(base_jobs)} phiếu gần nhất: đồng bộ mới {synced_count} thẻ (bỏ qua {skipped_existing} thẻ đã có).",
     }

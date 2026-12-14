@@ -3,6 +3,7 @@ import io
 import json
 import logging
 import re
+import os
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -73,6 +74,7 @@ _rules_cache: Dict[str, Any] = {"data": {}, "expires_at": 0.0}
 _printers_cache: Dict[str, Any] = {"data": [], "expires_at": 0.0}
 _counts_cache: Dict[str, Any] = {"data": None, "expires_at": 0.0}
 _batches_cache: Dict[str, Any] = {"data": None, "expires_at": 0.0}
+_scanners_cache: Dict[str, Any] = {"data": None, "expires_at": 0.0}
 _sync_table_has_synced_at: Optional[bool] = None
 
 def _invalidate_inventory_caches(*, rules: bool = False, counts: bool = False, batches: bool = False) -> None:
@@ -133,6 +135,7 @@ class ExportExcelRequest(BaseModel):
     ids: Optional[List[str]] = None
     status: Optional[str] = "pending"
     batch_code: Optional[str] = None
+    created_by_name: Optional[str] = None
     split_map: Dict[str, bool] = Field(default_factory=dict)
     counter_map: Dict[str, str] = Field(default_factory=dict)
     model_map: Dict[str, str] = Field(default_factory=dict)
@@ -174,6 +177,43 @@ def _is_admin_user(user: Optional[dict]) -> bool:
         can_access("inventory_admin", user)
     )
 
+_user_base_cache: Dict[str, tuple[str, float]] = {}
+
+
+def _resolve_user_base_username(user: Optional[dict]) -> str:
+    """Lấy base_username từ object user hiện tại; nếu session/JWT chưa có thì truy vấn trực tiếp bảng quan_tri_vien."""
+    if not user or not isinstance(user, dict):
+        return ""
+    direct = str(user.get("base_username") or "").strip().lstrip("@")
+    if direct:
+        return direct
+
+    uid = str(user.get("id") or "").strip()
+    uname = str(user.get("username") or "").strip()
+    cache_key = uid or uname
+    if not cache_key:
+        return ""
+
+    now = time.time()
+    cached = _user_base_cache.get(cache_key)
+    if cached and cached[1] > now:
+        return cached[0]
+
+    resolved = ""
+    try:
+        q = _db().table("quan_tri_vien").select("base_username")
+        if uid:
+            q = q.eq("id", uid)
+        else:
+            q = q.eq("username", uname)
+        res = q.limit(1).execute()
+        if res.data:
+            resolved = str(res.data[0].get("base_username") or "").strip().lstrip("@")
+    except Exception as exc:
+        logger.warning(f"[INVENTORY-BASE] Không đọc được base_username từ quan_tri_vien: {exc}")
+
+    _user_base_cache[cache_key] = (resolved, now + 60.0)
+    return resolved
 
 def _normalize_model_key(model_name: Optional[str]) -> str:
     if not model_name:
@@ -202,7 +242,6 @@ def _format_entry_date_meta(raw_ts: Any) -> Dict[str, str]:
     dt_vn = _parse_vn_datetime(raw_ts)
     return {
         "entry_date_prefix": dt_vn.strftime("%d%m%y"),     # VD: 291026
-        "counter_date": dt_vn.strftime("%d-%m-%Y"),        # VD: 29-10-2026
         "created_at_vn": dt_vn.strftime("%d/%m/%Y %H:%M"), # Hiển thị trên UI
     }
 
@@ -222,14 +261,33 @@ def _get_base_cleaning_config(force_refresh: bool = False) -> Dict[str, Any]:
         return dict(_config_cache["data"])
 
     cfg = {
-        "webhook_create_url": getattr(settings, "BASE_CLEANING_WEBHOOK_CREATE_URL", "") or "",
-        "workflow_id": int(getattr(settings, "BASE_CLEANING_WORKFLOW_ID", DEFAULT_WORKFLOW_ID) or DEFAULT_WORKFLOW_ID),
-        "shared_secret": getattr(settings, "BASE_CLEANING_SHARED_SECRET", "") or "",
-        # Username trên Base (dạng @username hoặc username) bắt buộc với extapi tạo job;
-        # creator_username = người tạo nhiệm vụ, username = người thực thi nhiệm vụ.
-        "creator_username": getattr(settings, "BASE_CLEANING_CREATOR_USERNAME", "") or "",
-        "username": getattr(settings, "BASE_CLEANING_USERNAME", "") or "",
+        "webhook_create_url": (
+            getattr(settings, "BASE_CLEANING_WEBHOOK_CREATE_URL", "")
+            or os.getenv("BASE_CLEANING_WEBHOOK_CREATE_URL", "")
+            or ""
+        ).strip(),
+        "workflow_id": int(
+            getattr(settings, "BASE_CLEANING_WORKFLOW_ID", 0)
+            or os.getenv("BASE_CLEANING_WORKFLOW_ID", "")
+            or DEFAULT_WORKFLOW_ID
+        ),
+        "shared_secret": (
+            getattr(settings, "BASE_CLEANING_SHARED_SECRET", "")
+            or os.getenv("BASE_CLEANING_SHARED_SECRET", "")
+            or ""
+        ).strip(),
+        "creator_username": (
+            getattr(settings, "BASE_CLEANING_CREATOR_USERNAME", "")
+            or os.getenv("BASE_CLEANING_CREATOR_USERNAME", "")
+            or ""
+        ).strip(),
+        "username": (
+            getattr(settings, "BASE_CLEANING_USERNAME", "")
+            or os.getenv("BASE_CLEANING_USERNAME", "")
+            or ""
+        ).strip(),
     }
+    db_ok = False
     try:
         res = (
             _db()
@@ -260,12 +318,22 @@ def _get_base_cleaning_config(force_refresh: bool = False) -> Dict[str, Any]:
                 cfg["creator_username"] = v
             elif k == "base_cleaning_username" and v:
                 cfg["username"] = v
+        db_ok = True
     except Exception as exc:
         logger.warning(f"Không đọc được cấu hình Base từ system_settings: {exc}")
 
-    _config_cache["data"] = dict(cfg)
-    _config_cache["expires_at"] = now + 30.0
+    if db_ok or cfg["webhook_create_url"]:
+        _config_cache["data"] = dict(cfg)
+        _config_cache["expires_at"] = now + 30.0
     return cfg
+
+
+def _resolve_base_create_target(cfg: Dict[str, Any]) -> str:
+    direct = str(cfg.get("webhook_create_url") or "").strip()
+    if direct:
+        return direct
+    fallbacks = _get_fallback_workflow_v1_tokens()
+    return fallbacks[0][1] if fallbacks else ""
 
 
 def _load_model_rules_map(force_refresh: bool = False) -> Dict[str, bool]:
@@ -416,10 +484,9 @@ def _post_to_base_webhook(create_url: str, payload: Dict[str, Any], timeout: int
         "workflow_id": wf_id,
         "name": job_name,
         "custom_so_serial": serial_num,
-        "custom_counter": counter_val,
     }
-    if payload.get("content"):
-        form_fields["content"] = str(payload["content"]).strip()
+    if counter_val != "":
+        form_fields["custom_counter"] = counter_val
     # extapi Workflow yêu cầu danh tính Base hợp lệ: creator_username (người tạo)
     # và username (người thực thi). Thiếu/sai sẽ trả "Invalid username".
     creator_user = str(payload.get("creator_username") or "").strip()
@@ -614,7 +681,8 @@ async def inventory_admin_page(
         )
 
     cfg = await asyncio.to_thread(_get_base_cleaning_config)
-    user_base_username = str(user.get("base_username") or "").strip().lstrip("@")
+    create_target = await asyncio.to_thread(_resolve_base_create_target, cfg)
+    user_base_username = await asyncio.to_thread(_resolve_user_base_username, user)
     default_creator = str(cfg.get("creator_username") or cfg.get("username") or "").strip().lstrip("@")
     effective_creator = user_base_username or default_creator
     effective_assignee = str(cfg.get("username") or effective_creator).strip().lstrip("@")
@@ -628,7 +696,7 @@ async def inventory_admin_page(
             "actor_name": _get_actor_name(user),
             "is_admin": _is_admin_user(user),
             "base_workflow_id": cfg.get("workflow_id", DEFAULT_WORKFLOW_ID),
-            "has_base_create_url": bool(cfg.get("webhook_create_url")),
+            "has_base_create_url": bool(create_target),
             "user_base_username": user_base_username,
             "effective_base_creator": effective_creator,
             "effective_base_assignee": effective_assignee,
@@ -675,10 +743,15 @@ async def get_printer_catalog(user: dict = Depends(get_current_user)):
 @router.get("/config")
 async def get_base_config(user: dict = Depends(get_current_user)):
     cfg = await asyncio.to_thread(_get_base_cleaning_config)
-    raw_url = cfg.get("webhook_create_url") or ""
+    raw_url = await asyncio.to_thread(_resolve_base_create_target, cfg)
     masked = ""
     if raw_url:
         masked = raw_url[:46] + "..." + raw_url[-10:] if len(raw_url) > 60 else raw_url
+    user_base_username = await asyncio.to_thread(_resolve_user_base_username, user)
+    effective_user = (
+        user_base_username
+        or (cfg.get("creator_username") or cfg.get("username") or "").strip().lstrip("@")
+    )
     return {
         "ok": True,
         "workflow_id": cfg.get("workflow_id", DEFAULT_WORKFLOW_ID),
@@ -688,7 +761,8 @@ async def get_base_config(user: dict = Depends(get_current_user)):
         "has_shared_secret": bool(cfg.get("shared_secret")),
         "creator_username": cfg.get("creator_username") or "",
         "username": cfg.get("username") or "",
-        "has_base_username": bool((cfg.get("creator_username") or cfg.get("username") or "").strip()),
+        "effective_username": effective_user,
+        "has_base_username": bool(effective_user),
     }
 
 
@@ -703,6 +777,7 @@ async def update_base_config(
     url_val = body.webhook_create_url.strip()
     if not url_val:
         raise HTTPException(status_code=400, detail="Vui lòng nhập Access Token hoặc URL API của Base.vn")
+
     def _save():
         rows = [
             {
@@ -734,11 +809,40 @@ async def update_base_config(
                     "description": "Shared URL secret xác thực webhook từ Base.vn",
                 }
             )
-        _db().table("system_settings").upsert(rows, on_conflict="key").execute()
-        _get_base_cleaning_config(force_refresh=True)
+        upsert_res = _db().table("system_settings").upsert(rows, on_conflict="key").execute()
+        logger.info(f"[INVENTORY-BASE] upsert system_settings result: {getattr(upsert_res, 'data', None)}")
+        refreshed = _get_base_cleaning_config(force_refresh=True)
+        resolved_target = _resolve_base_create_target(refreshed)
+        return refreshed, bool(resolved_target)
 
-    await asyncio.to_thread(_save)
-    return {"ok": True, "message": "Đã lưu cấu hình kết nối Base.vn thành công."}
+    refreshed_cfg, has_url = await asyncio.to_thread(_save)
+    user_base_username = await asyncio.to_thread(_resolve_user_base_username, user)
+    effective_user = (
+        user_base_username
+        or (refreshed_cfg.get("creator_username") or refreshed_cfg.get("username") or "").strip().lstrip("@")
+    )
+    has_user = bool(effective_user)
+
+    if not has_url:
+        return {
+            "ok": True,
+            "has_create_url": False,
+            "has_base_username": has_user,
+            "message": "Đã gọi lưu nhưng DB system_settings chưa trả lại token (kiểm tra terminal uvicorn hoặc RLS Supabase).",
+        }
+    if not has_user:
+        return {
+            "ok": True,
+            "has_create_url": True,
+            "has_base_username": False,
+            "message": "Đã lưu Token, nhưng chưa có Username Base (cần nhập Username người tạo/thực thi hoặc gắn base_username cho tài khoản).",
+        }
+    return {
+        "ok": True,
+        "has_create_url": True,
+        "has_base_username": True,
+        "message": "Đã lưu cấu hình kết nối Base.vn thành công.",
+    }
 
 
 # ==================== API: DANH SÁCH & LỌC NHẬP KHO ====================
@@ -746,6 +850,7 @@ async def update_base_config(
 async def list_inventory_items(
     status_filter: str = Query("pending", alias="status"),
     batch_code: Optional[str] = Query(None),
+    created_by_name: Optional[str] = Query(None),
     scan_source: Optional[str] = Query(None),
     date_from: Optional[str] = Query(None),
     date_to: Optional[str] = Query(None),
@@ -799,12 +904,40 @@ async def list_inventory_items(
                 pass
             return codes
 
+        def _get_scanner_names() -> List[str]:
+            if _scanners_cache["expires_at"] > now and _scanners_cache["data"] is not None:
+                return list(_scanners_cache["data"])
+            names: List[str] = []
+            try:
+                u_res = (
+                    db.table(TABLE_SERIALS)
+                    .select("created_by_name")
+                    .not_.is_("created_by_name", "null")
+                    .order("created_at", desc=True)
+                    .limit(300)
+                    .execute()
+                )
+                seen_u = set()
+                for r in u_res.data or []:
+                    uname = str(r.get("created_by_name") or "").strip()
+                    if uname and uname not in seen_u:
+                        seen_u.add(uname)
+                        names.append(uname)
+                names.sort(key=lambda s: s.lower())
+                _scanners_cache["data"] = list(names)
+                _scanners_cache["expires_at"] = time.time() + 30.0
+            except Exception:
+                pass
+            return names
+
         def _get_main_rows():
             query = db.table(TABLE_SERIALS).select("*", count="exact")
             if status_filter and status_filter != "all" and status_filter in ALLOWED_STATUSES:
                 query = query.eq("status", status_filter)
             if batch_code and batch_code.strip():
                 query = query.eq("batch_code", batch_code.strip())
+            if created_by_name and created_by_name.strip():
+                query = query.eq("created_by_name", created_by_name.strip())
             if scan_source and scan_source.strip():
                 query = query.eq("scan_source", scan_source.strip())
             if date_from and date_from.strip():
@@ -828,15 +961,17 @@ async def list_inventory_items(
             res = query.order("created_at", desc=True).range(offset, offset + page_size - 1).execute()
             return (res.data or []), int(res.count or len(res.data or []))
 
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        with ThreadPoolExecutor(max_workers=5) as pool:
             f_rules = pool.submit(_load_model_rules_map)
             f_counts = pool.submit(_get_counts)
             f_batches = pool.submit(_get_batch_codes)
+            f_scanners = pool.submit(_get_scanner_names)
             f_rows = pool.submit(_get_main_rows)
 
             rules_map = f_rules.result()
             counts = f_counts.result()
             batch_codes = f_batches.result()
+            scanner_names = f_scanners.result()
             rows, total_filtered = f_rows.result()
 
         serial_ids = [r["id"] for r in rows if r.get("id")]
@@ -866,10 +1001,10 @@ async def list_inventory_items(
             sync_records = sync_by_serial.get(sid, [])
             if sync_records:
                 is_split = any(sr.get("part_type") in ("head", "body") for sr in sync_records)
-                counter_val = sync_records[0].get("counter_date") or dt_meta["counter_date"]
+                counter_val = str(sync_records[0].get("counter_date") or "0")
             else:
                 is_split = _detect_default_split(model_val, rules_map)
-                counter_val = dt_meta["counter_date"]
+                counter_val = "0"
             enriched.append(
                 {
                     **r,
@@ -888,6 +1023,7 @@ async def list_inventory_items(
             "page_size": page_size,
             "counts": counts,
             "batch_codes": batch_codes,
+            "scanner_names": scanner_names,
         }
 
     result = await asyncio.to_thread(_query)
@@ -1216,11 +1352,10 @@ async def sync_items_to_base(
 ):
     actor = _get_actor_name(user)
     cfg = await asyncio.to_thread(_get_base_cleaning_config)
-    create_url = (cfg.get("webhook_create_url") or "").strip()
+    create_url = await asyncio.to_thread(_resolve_base_create_target, cfg)
     workflow_id = int(cfg.get("workflow_id") or DEFAULT_WORKFLOW_ID)
-    user_base_username = str(user.get("base_username") or "").strip().lstrip("@")
+    user_base_username = await asyncio.to_thread(_resolve_user_base_username, user)
     default_creator = str(cfg.get("creator_username") or cfg.get("username") or "").strip().lstrip("@")
-
     base_creator_username = user_base_username or default_creator
     base_assignee_username = str(cfg.get("username") or base_creator_username).strip().lstrip("@")
 
@@ -1315,7 +1450,7 @@ async def sync_items_to_base(
 
             dt_meta = _format_entry_date_meta(row.get("created_at"))
             prefix = dt_meta["entry_date_prefix"]  # DDMMYY từ created_at
-            counter_date = (item.counter_date or "").strip() or dt_meta["counter_date"]
+            counter_date = (item.counter_date if item.counter_date is not None else "0").strip()
 
             if item.remember_split_rule:
                 _upsert_model_rule(model_name, item.is_split, actor)
@@ -1544,6 +1679,8 @@ async def export_base_import_excel(
                 query = query.eq("status", body.status)
             if body.batch_code and body.batch_code.strip():
                 query = query.eq("batch_code", body.batch_code.strip())
+            if body.created_by_name and body.created_by_name.strip():
+                query = query.eq("created_by_name", body.created_by_name.strip())
             query = query.limit(500)
 
         res = query.order("created_at", desc=True).execute()
@@ -1625,7 +1762,8 @@ async def export_base_import_excel(
             batch_code = str(r.get("batch_code") or "").strip()
             dt_meta = _format_entry_date_meta(r.get("created_at"))
             prefix = dt_meta["entry_date_prefix"]
-            counter_val = 0
+            raw_counter = str(body.counter_map.get(sid, "0")).strip()
+            counter_val = int(raw_counter) if raw_counter.isdigit() else (raw_counter or 0)
 
             if sid in body.split_map:
                 is_split = bool(body.split_map[sid])

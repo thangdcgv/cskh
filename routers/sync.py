@@ -286,3 +286,61 @@ async def reconcile_tickets(app_name: str = "repair"):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Lỗi hệ thống khi đối soát"
         )
+
+#BỔ SUNG NGÀY 11/12
+@router.post("/cleaning-completed", dependencies=[Depends(get_current_user)])
+async def sync_cleaning_completed_jobs():
+    """Kéo toàn bộ thẻ đang ở giai đoạn Hoàn thành trên Base Workflow 19844 về bảng refurbished_machines."""
+    from routers.webhook import _extract_form_custom_fields, sync_base_cleaning_job_to_refurbished
+
+    base_jobs = await base_client.fetch_jobs("cleaning")
+    if base_jobs is None:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Không thể kết nối Base API (cleaning - 19844) để lấy danh sách máy đã dọn.",
+        )
+
+    synced_count = 0
+    ignored_count = 0
+    for job in base_jobs:
+        is_archive = str(job.get("is_archive") or "0").strip().lower()
+        state = str(job.get("state") or "").strip().lower()
+        if is_archive in {"1", "true"} or state in ARCHIVED_STATES:
+            continue
+
+        job_id = str(job.get("id") or "").strip()
+        if not job_id:
+            continue
+
+        stage_obj = job.get("stage") if isinstance(job.get("stage"), dict) else {}
+        stage_name = str(stage_obj.get("name") or job.get("stage_name") or "").strip()
+        metatype = str(stage_obj.get("metatype") or job.get("metatype") or "").strip().lower()
+        task_name = str(job.get("name") or job.get("title") or "").strip()
+
+        cf_data = {
+            **_extract_form_custom_fields(job),
+            **(job.get("custom_fields") if isinstance(job.get("custom_fields"), dict) else {}),
+        }
+
+        res = await sync_base_cleaning_job_to_refurbished(
+            payload=job,
+            job_data=job,
+            job_id=job_id,
+            task_name=task_name,
+            stage_name=stage_name,
+            metatype=metatype,
+            state=state,
+            custom_fields_data=cf_data,
+        )
+        if res.get("status") == "success":
+            synced_count += 1
+        else:
+            ignored_count += 1
+
+    return {
+        "status": "success",
+        "total_fetched": len(base_jobs),
+        "synced_count": synced_count,
+        "ignored_count": ignored_count,
+        "message": f"Đã đồng bộ {synced_count} thẻ hoàn thành từ Base vào Cột 1 (Máy đã dọn).",
+    }

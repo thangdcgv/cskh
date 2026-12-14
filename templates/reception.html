@@ -175,6 +175,7 @@
 
 {% block scripts %}
 {{ super() }}
+<script type="application/json" id="cham-cong-config">{{ cham_cong_config | default({}, true) | tojson }}</script>
 <script>
   window.SUPABASE_URL = "{{ supabase_url | default('', true) }}";
   window.SUPABASE_ANON_KEY = "{{ supabase_anon_key | default('', true) }}";
@@ -190,7 +191,7 @@
     || window.CAN_INSTALL_WARRANTY_DELETE
   );
   window.CAN_INSTALL_CHAM_CONG = "{{ 'true' if (user_perms and user_perms.get('can_install_cham_cong')) else 'false' }}" === "true";
-  window.CHAM_CONG_CONFIG = {{ cham_cong_config | tojson | safe if cham_cong_config else '{}' }};
+  window.CHAM_CONG_CONFIG = JSON.parse(document.getElementById('cham-cong-config').textContent);
   window.CURRENT_USER = {
     id: "{{ current_user.get('id', '') if current_user else '' }}",
     username: "{{ current_user.get('username', '') if current_user else '' }}",
@@ -242,7 +243,7 @@ const WORKFLOWS = [
   { id: 'storage', name: 'Lưu Kho Sửa Chữa', icon: 'fa-warehouse' },
   { id: 'delivery', name: 'Giao Nhận Hàng', icon: 'fa-truck-fast' },
   { id: 'installation', name: 'Kỹ Thuật Lắp Đặt', icon: 'fa-truck-ramp-box' },
-  { id: 'all', name: 'Tất Cả Đơn Hàng', icon: 'fa-layer-group' }
+  { id: 'cleaning', name: 'Kỹ Thuật Dọn Máy', icon: 'fa-broom' }
 ];
 
 const getSupabaseClient = () => {
@@ -271,7 +272,7 @@ const removeAccents = (str) => {
   return str.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
 };
 
-const VALID_WORKFLOW_IDS = new Set(['repair', 'storage', 'delivery', 'installation', 'all']);
+const VALID_WORKFLOW_IDS = new Set(['repair', 'storage', 'delivery', 'installation', 'cleaning']);
 
 const resolveInitialWorkflow = () => {
   try {
@@ -299,6 +300,8 @@ const resolveInitialWorkflow = () => {
     roleNorm.includes('installation');
 
   if (isInstallStaff) return 'installation';
+
+  if (deptNorm.includes('ktdm') || deptNorm.includes('don may')) return 'cleaning';
 
   if (!isAdminOrManager && window.CAN_INSTALL_WARRANTY) {
     return 'installation';
@@ -389,6 +392,757 @@ const sendReceptionSms = (record, hotline = '', trackingDomain = '') => {
 
   window.location.href = targetLink;
 };
+
+// ===================================================================
+// KỸ THUẬT DỌN MÁY (KTDM) — Kanban 3 cột
+// API: /api/refurbished-machines (routers/refurbished_machines.py)
+// ===================================================================
+const CLEANING_API = '/api/refurbished-machines';
+const CLEANING_REFRESH_MS = 45 * 1000;
+
+const CLEANING_COLUMNS = [
+  {
+    id: 'cleaned',
+    title: '1. Máy đã dọn',
+    hint: 'Chờ chuẩn hóa kỹ thuật',
+    colorClass: 'border-t-4 border-amber-500',
+    headerBg: 'bg-[#181208]',
+    textColor: 'text-amber-400',
+  },
+  {
+    id: 'ready_to_sell',
+    title: '2. Máy có thể bán',
+    hint: 'Tồn sẵn sàng xuất',
+    colorClass: 'border-t-4 border-sky-500',
+    headerBg: 'bg-[#081524]',
+    textColor: 'text-sky-400',
+  },
+  {
+    id: 'sold',
+    title: '3. Máy đã bán',
+    hint: 'Đã xuất giao / đã tạo BH',
+    colorClass: 'border-t-4 border-emerald-500',
+    headerBg: 'bg-[#061711]',
+    textColor: 'text-emerald-400',
+  },
+];
+
+const TECH_NOTE_PRESETS = ['Bể vỏ', 'Trầy vỏ nhẹ', 'Thiếu khay giấy', 'Đã reset counter'];
+
+const SOLD_SOURCE_LABELS = {
+  manual: 'Chuyển tay',
+  installation: 'Tự động từ KTLĐ',
+  warranty: 'Tự động từ Bảo hành',
+};
+
+const cleaningRequest = async (path, method = 'GET', body) => {
+  const res = await fetch(`${CLEANING_API}${path}`, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 401) {
+    window.location.href = '/login';
+    throw new Error('Vui lòng đăng nhập lại');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = Array.isArray(data.detail)
+      ? data.detail.map((d) => d.msg).join('; ')
+      : data.detail;
+    throw new Error(detail || data.message || `Yêu cầu thất bại (${res.status})`);
+  }
+  return data;
+};
+
+const hasTag = (list, tag) =>
+  list.some((x) => String(x).toLowerCase() === String(tag).toLowerCase());
+
+const toggleTag = (list, tag) =>
+  hasTag(list, tag)
+    ? list.filter((x) => String(x).toLowerCase() !== String(tag).toLowerCase())
+    : [...list, tag];
+
+// Chọn nhanh + nhập thêm nhãn
+function TagPicker({ presets, value, onChange, placeholder, activeClass }) {
+  const [draft, setDraft] = useState('');
+  const options = [...presets];
+  value.forEach((v) => {
+    if (!hasTag(options, v)) options.push(v);
+  });
+
+  const addDraft = () => {
+    const clean = draft.replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    if (!hasTag(value, clean)) {
+      onChange([...value, options.find((o) => o.toLowerCase() === clean.toLowerCase()) || clean]);
+    }
+    setDraft('');
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-1.5">
+        {options.map((tag) => (
+          <button
+            key={tag}
+            type="button"
+            aria-pressed={hasTag(value, tag)}
+            onClick={() => onChange(toggleTag(value, tag))}
+            className={`px-2 py-1 rounded-full border text-[11px] font-semibold transition ${
+              hasTag(value, tag) ? activeClass : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+            }`}
+          >
+            {hasTag(value, tag) ? '✓ ' : '+ '}{tag}
+          </button>
+        ))}
+      </div>
+      <div className="flex gap-1.5">
+        <input
+          type="text"
+          value={draft}
+          maxLength={80}
+          placeholder={placeholder}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              addDraft();
+            }
+          }}
+          onBlur={addDraft}
+          className="flex-1 min-w-0 h-8 px-2.5 bg-slate-900 border border-slate-700 rounded-lg text-white text-xs outline-none focus:border-sky-500"
+        />
+        <button
+          type="button"
+          onClick={addDraft}
+          className="h-8 px-3 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 text-xs font-bold"
+        >
+          Thêm
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// Form chuẩn hóa kỹ thuật
+function StandardizeModal({ machine, options, onClose, onSaved, showToast }) {
+  const isPending = machine.kanban_stage === 'cleaned';
+  const [form, setForm] = useState({
+    model_name: machine.model_name || '',
+    serial_number: machine.serial_number || '',
+    actual_counter: machine.actual_counter ?? '',
+    machine_grade: machine.machine_grade || [],
+    tech_note: machine.tech_note || '',
+  });
+  const [saving, setSaving] = useState(false);
+  const set = (key, val) => setForm((prev) => ({ ...prev, [key]: val }));
+
+  const appendNote = (text) => {
+    if (form.tech_note.toLowerCase().includes(text.toLowerCase())) return;
+    set('tech_note', form.tech_note.trim() ? `${form.tech_note.trim()}, ${text}` : text);
+  };
+
+  const save = async (confirmReady) => {
+    if (!form.model_name.trim()) return showToast('⚠️ Vui lòng nhập Model máy!', 'error');
+    if (
+      confirmReady &&
+      !form.serial_number.trim() &&
+      !window.confirm(
+        'Thẻ chưa có số serial nên hệ thống sẽ KHÔNG tự chuyển sang "Máy đã bán" khi KTLĐ / Bảo hành tạo phiếu.\n\nVẫn xác nhận chuẩn hóa?'
+      )
+    ) {
+      return;
+    }
+    setSaving(true);
+    try {
+      const data = await cleaningRequest(`/${machine.id}/standardize`, 'PATCH', {
+        model_name: form.model_name,
+        serial_number: form.serial_number.trim() || null,
+        actual_counter: form.actual_counter === '' ? null : Number(form.actual_counter),
+        machine_grade: form.machine_grade,
+        tech_note: form.tech_note.trim() || null,
+        confirm_ready: confirmReady,
+      });
+      showToast(`✅ ${data.message}`);
+      onSaved();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const inputClass =
+    'w-full h-9 px-2.5 bg-slate-900 border border-slate-700 rounded-lg text-white outline-none focus:border-sky-500';
+
+  return ReactDOM.createPortal(
+    <div className="fixed inset-0 z-[90] bg-black/70 flex items-center justify-center p-3">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          save(isPending);
+        }}
+        className="w-full max-w-lg max-h-[92vh] flex flex-col bg-[#0e1424] border border-slate-700 rounded-xl shadow-2xl text-xs overflow-hidden"
+      >
+        <div className="px-4 py-3 border-b border-slate-700 flex items-center justify-between shrink-0">
+          <h3 className="font-bold text-sm text-sky-400">
+            <i className="fa-solid fa-screwdriver-wrench mr-2"></i>
+            {isPending ? 'Chuẩn hóa thông tin kỹ thuật' : 'Sửa thông số kỹ thuật'}
+          </h3>
+          <button type="button" onClick={onClose} aria-label="Đóng" className="text-slate-400 hover:text-white">
+            <i className="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+
+        <div className="p-4 space-y-3 overflow-y-auto">
+          {machine.part_status_summary && (
+            <div className="rounded-lg border border-slate-700 bg-black/20 px-2.5 py-2 text-slate-300 whitespace-pre-line">
+              <span className="text-slate-500">Tình trạng linh kiện từ Base: </span>
+              {machine.part_status_summary}
+            </div>
+          )}
+          <label className="block">
+            <span className="block text-slate-300 font-semibold mb-1">Model chuẩn *</span>
+            <input
+              list="cleaning-printer-models"
+              required
+              maxLength={255}
+              value={form.model_name}
+              onChange={(e) => set('model_name', e.target.value)}
+              className={inputClass}
+            />
+            <datalist id="cleaning-printer-models">
+              {options.printers.map((p) => <option key={p.id || p.name} value={p.name} />)}
+            </datalist>
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              <span className="block text-slate-300 font-semibold mb-1">Số serial</span>
+              <input
+                maxLength={120}
+                value={form.serial_number}
+                onChange={(e) => set('serial_number', e.target.value.toUpperCase())}
+                className={`${inputClass} font-mono`}
+              />
+            </label>
+            <label className="block">
+              <span className="block text-slate-300 font-semibold mb-1">Counter thực tế</span>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                value={form.actual_counter}
+                onChange={(e) => set('actual_counter', e.target.value)}
+                className={`${inputClass} font-mono`}
+              />
+            </label>
+          </div>
+          <div>
+            <span className="block text-slate-300 font-semibold mb-1">Phân loại cấu hình</span>
+            <TagPicker
+              presets={options.machine_grade_presets}
+              value={form.machine_grade}
+              onChange={(v) => set('machine_grade', v)}
+              placeholder="Cấu hình khác..."
+              activeClass="bg-amber-500/20 border-amber-500 text-amber-200"
+            />
+          </div>
+          <div>
+            <span className="block text-slate-300 font-semibold mb-1">Ghi chú kỹ thuật / ngoại hình</span>
+            <div className="flex flex-wrap gap-1.5 mb-1.5">
+              {TECH_NOTE_PRESETS.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => appendNote(t)}
+                  className="px-2 py-0.5 rounded border border-slate-700 bg-slate-900 text-slate-300 text-[11px] hover:border-slate-500"
+                >
+                  + {t}
+                </button>
+              ))}
+            </div>
+            <textarea
+              rows={3}
+              maxLength={2000}
+              value={form.tech_note}
+              onChange={(e) => set('tech_note', e.target.value)}
+              className="w-full p-2 bg-slate-900 border border-slate-700 rounded-lg text-white outline-none focus:border-sky-500"
+            />
+          </div>
+        </div>
+
+        <div className="px-4 py-3 bg-slate-900/90 border-t border-slate-700 flex flex-wrap justify-end gap-2 shrink-0">
+          <button type="button" onClick={onClose} className="px-3.5 h-8 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold">
+            Đóng
+          </button>
+          {isPending && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => save(false)}
+              className="px-3.5 h-8 rounded-lg border border-slate-600 text-slate-200 hover:bg-slate-800 font-bold disabled:opacity-50"
+            >
+              Lưu nháp
+            </button>
+          )}
+          <button type="submit" disabled={saving} className="px-4 h-8 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold disabled:opacity-50">
+            <i className={`fa-solid ${saving ? 'fa-spinner animate-spin' : 'fa-check'} mr-1.5`}></i>
+            {isPending ? 'Xác nhận chuẩn hóa' : 'Lưu thay đổi'}
+          </button>
+        </div>
+      </form>
+    </div>,
+    document.body
+  );
+}
+
+// Cập nhật nhãn & ghi chú bán hàng ngay trên thẻ
+function SalesEditor({ machine, presets, onCancel, onSaved, showToast }) {
+  const [tags, setTags] = useState(machine.sale_tags || []);
+  const [note, setNote] = useState(machine.sale_note || '');
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const data = await cleaningRequest(`/${machine.id}/sales-info`, 'PATCH', {
+        sale_tags: tags,
+        sale_note: note.trim() || null,
+      });
+      showToast(`✅ ${data.message}`);
+      onSaved();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="mt-2 p-2 rounded-lg border border-sky-500/40 bg-sky-950/20 space-y-2">
+      <TagPicker
+        presets={presets}
+        value={tags}
+        onChange={setTags}
+        placeholder="Nhãn khác..."
+        activeClass="bg-sky-500/25 border-sky-400 text-sky-200"
+      />
+      <textarea
+        rows={2}
+        maxLength={2000}
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        placeholder="Ghi chú bán hàng: tình trạng tia/nét, lưu ý cho Kinh doanh..."
+        className="w-full p-2 bg-slate-900 border border-slate-700 rounded-lg text-white text-xs outline-none focus:border-sky-500"
+      />
+      <div className="flex justify-end gap-1.5">
+        <button type="button" onClick={onCancel} className="h-7 px-3 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 text-[11px] font-bold">
+          Hủy
+        </button>
+        <button type="button" disabled={saving} onClick={save} className="h-7 px-3 rounded bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold disabled:opacity-50">
+          {saving ? 'Đang lưu...' : 'Lưu'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function CleaningBoard({ searchQuery, showToast }) {
+  const [items, setItems] = useState([]);
+  const [perms, setPerms] = useState({ can_edit: false, can_delete: false });
+  const [options, setOptions] = useState({ printers: [], machine_grade_presets: [], sale_tag_presets: [] });
+  const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [gradeFilter, setGradeFilter] = useState('');
+  const [saleTagFilter, setSaleTagFilter] = useState('');
+  const [standardizing, setStandardizing] = useState(null);
+  const [salesEditId, setSalesEditId] = useState(null);
+  const [dragId, setDragId] = useState(null);
+  const [overCol, setOverCol] = useState(null);
+  const reqRef = useRef(0);
+
+  const loadItems = useCallback(async () => {
+    const reqId = ++reqRef.current;
+    try {
+      const data = await cleaningRequest('?limit=1000');
+      if (reqId !== reqRef.current) return;
+      setItems(data.items || []);
+      setPerms(data.permissions || {});
+      setLoadError('');
+    } catch (err) {
+      if (reqId === reqRef.current) setLoadError(err.message);
+    } finally {
+      if (reqId === reqRef.current) setLoading(false);
+    }
+  }, []);
+
+  const loadOptions = useCallback(async () => {
+    try {
+      const data = await cleaningRequest('/options');
+      setOptions({
+        printers: data.printers || [],
+        machine_grade_presets: data.machine_grade_presets || [],
+        sale_tag_presets: data.sale_tag_presets || [],
+      });
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    loadItems();
+    loadOptions();
+
+    const refreshIfVisible = () => {
+      if (document.visibilityState === 'visible') loadItems();
+    };
+    const timer = setInterval(refreshIfVisible, CLEANING_REFRESH_MS);
+    document.addEventListener('visibilitychange', refreshIfVisible);
+
+    const client = getSupabaseClient();
+    const channel = client
+      ? client
+          .channel('refurbished-realtime')
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'refurbished_machines' }, () => loadItems())
+          .subscribe()
+      : null;
+
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshIfVisible);
+      if (channel) client.removeChannel(channel);
+    };
+  }, [loadItems, loadOptions]);
+
+  const reload = () => {
+    loadItems();
+    loadOptions();
+  };
+
+  const stageOf = (m) => m.kanban_stage || 'cleaned';
+
+  const visible = useMemo(() => {
+    const kw = removeAccents(searchQuery).toLowerCase().trim();
+    return items.filter((m) => {
+      if (gradeFilter && !hasTag(m.machine_grade || [], gradeFilter)) return false;
+      if (saleTagFilter && !hasTag(m.sale_tags || [], saleTagFilter)) return false;
+      if (!kw) return true;
+      const haystack = [
+        m.model_name, m.serial_number, m.part_status_summary, m.tech_note, m.sale_note,
+        m.technician_name, ...(m.machine_grade || []), ...(m.sale_tags || []),
+      ].filter(Boolean).join(' ');
+      return removeAccents(haystack).toLowerCase().includes(kw);
+    });
+  }, [items, searchQuery, gradeFilter, saleTagFilter]);
+
+  const changeStage = async (machine, target) => {
+    try {
+      const data = await cleaningRequest(`/${machine.id}/stage`, 'PATCH', { kanban_stage: target });
+      const label = CLEANING_COLUMNS.find((c) => c.id === target)?.title.replace(/^\d\.\s*/, '');
+      showToast(data.ok ? `✅ Đã chuyển sang "${label}".` : data.message);
+      reload();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  // Quy tắc chuyển cột dùng chung cho kéo thả và nút bấm
+  const requestMove = (machine, target) => {
+    const from = stageOf(machine);
+    if (from === target) return;
+    const name = `${machine.model_name || 'máy'}${machine.serial_number ? ` (S/N ${machine.serial_number})` : ''}`;
+
+    if (from === 'cleaned' && target === 'ready_to_sell') {
+      setStandardizing(machine); // bắt buộc qua form chuẩn hóa
+      return;
+    }
+    if (from === 'sold' && target === 'ready_to_sell' && !machine.confirmed_at) {
+      showToast('⚠️ Máy này chưa từng chuẩn hóa. Hãy kéo về cột "Máy đã dọn" rồi chuẩn hóa.', 'error');
+      return;
+    }
+
+    const question =
+      target === 'sold'
+        ? `Xác nhận ĐÃ BÁN / xuất giao ${name}?${from === 'cleaned' ? '\n\nLưu ý: máy này CHƯA được chuẩn hóa.' : ''}`
+        : from === 'sold'
+          ? `Đưa ${name} trở lại tồn? Thông tin bán (ngày bán, phiếu liên quan) sẽ bị xóa.`
+          : `Đưa ${name} về "Máy đã dọn" để chuẩn hóa lại?`;
+    if (window.confirm(question)) changeStage(machine, target);
+  };
+
+  const handleDelete = async (machine) => {
+    if (!window.confirm(`Xóa vĩnh viễn thẻ ${machine.model_name}? Không thể hoàn tác.`)) return;
+    try {
+      const data = await cleaningRequest(`/${machine.id}`, 'DELETE');
+      showToast(`🗑️ ${data.message}`);
+      reload();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  const handleSync = async () => {
+    setSyncing(true);
+    try {
+      const data = await cleaningRequest('/sync-base', 'POST');
+      showToast(`✅ ${data.message || `Đồng bộ xong: ${data.synced_count || 0} máy.`}`);
+      reload();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const selectClass =
+    'h-8 px-2 max-w-[190px] bg-[#0f1424] border border-slate-700 rounded-lg text-xs text-slate-200 font-semibold outline-none focus:border-sky-500';
+  const btn = 'h-8 rounded text-[11px] font-bold transition-all flex items-center justify-center gap-1';
+
+  const renderCard = (m) => {
+    const stage = stageOf(m);
+    const grades = m.machine_grade || [];
+    const saleTags = m.sale_tags || [];
+    const editingSales = salesEditId === m.id;
+
+    return (
+      <div
+        key={m.id}
+        data-machine-id={m.id}
+        draggable={perms.can_edit && !editingSales}
+        onDragStart={(e) => {
+          e.dataTransfer.setData('text/plain', String(m.id));
+          e.dataTransfer.effectAllowed = 'move';
+          setDragId(m.id);
+        }}
+        onDragEnd={() => {
+          setDragId(null);
+          setOverCol(null);
+        }}
+        className={`bg-[#162036] rounded-lg p-3 border border-slate-700 hover:border-slate-500 shadow-sm ${
+          perms.can_edit && !editingSales ? 'cursor-grab active:cursor-grabbing' : ''
+        } ${dragId === m.id ? 'opacity-50' : ''}`}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <h4 className="font-bold text-sm text-white break-words min-w-0">{m.model_name || 'Chưa rõ model'}</h4>
+          {perms.can_delete && (
+            <button
+              type="button"
+              onClick={() => handleDelete(m)}
+              title="Xóa thẻ máy"
+              className="w-6 h-6 shrink-0 rounded bg-rose-950/70 hover:bg-rose-600 text-rose-400 hover:text-white border border-rose-800/60 flex items-center justify-center"
+            >
+              <i className="fa-solid fa-trash-can text-[10px]"></i>
+            </button>
+          )}
+        </div>
+
+        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px]">
+          <span>
+            <span className="text-gray-400">S/N: </span>
+            <span className={`font-mono font-bold ${m.serial_number ? 'text-emerald-300' : 'text-rose-400'}`}>
+              {m.serial_number || 'Chưa nhập'}
+            </span>
+          </span>
+          {m.actual_counter !== null && m.actual_counter !== undefined && (
+            <span>
+              <span className="text-gray-400">Counter: </span>
+              <span className="font-mono text-slate-200">{Number(m.actual_counter).toLocaleString('vi-VN')}</span>
+            </span>
+          )}
+        </div>
+
+        {grades.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1">
+            {grades.map((g) => (
+              <span key={g} className="text-[10px] px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/15 text-amber-200 font-semibold">{g}</span>
+            ))}
+          </div>
+        )}
+
+        {(m.part_status_summary || m.tech_note) && (
+          <div className="mt-2 text-[11px] bg-black/20 p-2 rounded border border-slate-700/50 space-y-1 text-slate-300">
+            {m.part_status_summary && (
+              <div className="whitespace-pre-line"><span className="text-gray-400">Linh kiện: </span>{m.part_status_summary}</div>
+            )}
+            {m.tech_note && (
+              <div className="whitespace-pre-line"><span className="text-gray-400">Kỹ thuật: </span>{m.tech_note}</div>
+            )}
+          </div>
+        )}
+
+        {!editingSales && (saleTags.length > 0 || m.sale_note) && (
+          <div className="mt-2 space-y-1">
+            {saleTags.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {saleTags.map((t) => (
+                  <span key={t} className="text-[10px] px-1.5 py-0.5 rounded-full border border-sky-500/40 bg-sky-500/15 text-sky-200 font-semibold">{t}</span>
+                ))}
+              </div>
+            )}
+            {m.sale_note && (
+              <div className="text-[11px] text-sky-100 bg-sky-950/30 border border-sky-800/40 rounded px-2 py-1 whitespace-pre-line">
+                <i className="fa-solid fa-comment-dots text-sky-400 mr-1"></i>{m.sale_note}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="mt-2 flex flex-wrap gap-x-3 text-[10px] text-slate-400">
+          {m.technician_name && <span>KTV dọn: <strong className="text-amber-200">{m.technician_name}</strong></span>}
+          {stage !== 'cleaned' && m.confirmed_by && (
+            <span>Chuẩn hóa: <strong className="text-sky-300">{m.confirmed_by}</strong></span>
+          )}
+          {stage === 'sold' && (
+            <span>
+              Đã bán {formatDateTimeShort(m.sold_at)} •{' '}
+              <strong className="text-emerald-300">{SOLD_SOURCE_LABELS[m.sold_source] || m.sold_source || '—'}</strong>
+              {m.updated_by ? ` (${m.updated_by})` : ''}
+            </span>
+          )}
+        </div>
+
+        {editingSales && (
+          <SalesEditor
+            machine={m}
+            presets={options.sale_tag_presets}
+            showToast={showToast}
+            onCancel={() => setSalesEditId(null)}
+            onSaved={() => {
+              setSalesEditId(null);
+              reload();
+            }}
+          />
+        )}
+
+        {perms.can_edit && !editingSales && (
+          <div className="mt-2.5 pt-2.5 border-t border-slate-700/50 flex flex-wrap gap-1.5">
+            {stage === 'cleaned' && (
+              <button type="button" onClick={() => setStandardizing(m)} className={`${btn} flex-1 bg-amber-600 hover:bg-amber-500 text-white`}>
+                <i className="fa-solid fa-clipboard-check"></i><span>Chuẩn hóa</span>
+              </button>
+            )}
+            {stage === 'ready_to_sell' && (
+              <React.Fragment>
+                <button type="button" onClick={() => setSalesEditId(m.id)} className={`${btn} flex-[1.4] min-w-[110px] bg-sky-600 hover:bg-sky-500 text-white`}>
+                  <i className="fa-solid fa-tags"></i><span>Tình trạng bán</span>
+                </button>
+                <button type="button" onClick={() => setStandardizing(m)} className={`${btn} flex-1 min-w-[80px] bg-slate-700 hover:bg-slate-600 text-slate-100`}>
+                  <i className="fa-solid fa-pen-to-square text-sky-400"></i><span>Thông số</span>
+                </button>
+                <button type="button" onClick={() => requestMove(m, 'sold')} className={`${btn} flex-1 min-w-[80px] bg-emerald-600 hover:bg-emerald-500 text-white`}>
+                  <i className="fa-solid fa-handshake"></i><span>Đã bán</span>
+                </button>
+              </React.Fragment>
+            )}
+            {stage === 'sold' && (
+              <button
+                type="button"
+                onClick={() => requestMove(m, m.confirmed_at ? 'ready_to_sell' : 'cleaned')}
+                className={`${btn} flex-1 bg-slate-700 hover:bg-slate-600 text-slate-100`}
+              >
+                <i className="fa-solid fa-rotate-left text-amber-400"></i><span>Hoàn về tồn</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+      <div className="mb-3 flex flex-wrap items-center gap-2 shrink-0">
+        <select aria-label="Lọc theo cấu hình" value={gradeFilter} onChange={(e) => setGradeFilter(e.target.value)} className={selectClass}>
+          <option value="">Mọi cấu hình</option>
+          {options.machine_grade_presets.map((g) => <option key={g} value={g}>{g}</option>)}
+        </select>
+        <select aria-label="Lọc theo nhãn bán hàng" value={saleTagFilter} onChange={(e) => setSaleTagFilter(e.target.value)} className={selectClass}>
+          <option value="">Mọi nhãn bán hàng</option>
+          {options.sale_tag_presets.map((t) => <option key={t} value={t}>{t}</option>)}
+        </select>
+        <div className="ml-auto flex gap-2">
+          <button type="button" onClick={reload} className="h-8 px-3 rounded-lg bg-[#0f1424] border border-slate-700 text-slate-300 hover:text-white text-xs font-bold">
+            <i className={`fa-solid fa-rotate ${loading ? 'animate-spin' : ''}`}></i> Làm mới
+          </button>
+          {perms.can_edit && (
+            <button type="button" disabled={syncing} onClick={handleSync} className="h-8 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold disabled:opacity-50">
+              <i className={`fa-solid ${syncing ? 'fa-spinner animate-spin' : 'fa-cloud-arrow-down'}`}></i> Đồng bộ từ Base
+            </button>
+          )}
+        </div>
+      </div>
+
+      {loadError && (
+        <div role="alert" className="mb-3 px-3 py-2 rounded-lg border border-rose-500/50 bg-rose-950/40 text-rose-200 text-xs shrink-0">
+          {loadError}
+        </div>
+      )}
+
+      <div className="kanban-container hide-scrollbar flex-1 min-h-0 items-stretch">
+        {CLEANING_COLUMNS.map((col) => {
+          const colItems = visible.filter((m) => stageOf(m) === col.id);
+          return (
+            <div
+              key={col.id}
+              data-stage={col.id}
+              onDragOver={(e) => {
+                if (!perms.can_edit || dragId === null) return;
+                e.preventDefault();
+                setOverCol(col.id);
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget)) setOverCol(null);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const machine = items.find((m) => String(m.id) === e.dataTransfer.getData('text/plain'));
+                setOverCol(null);
+                setDragId(null);
+                if (machine) requestMove(machine, col.id);
+              }}
+              className={`kanban-col min-w-[280px] sm:min-w-[320px] flex-1 shrink-0 flex flex-col bg-[#0f1424] rounded-xl border shadow-lg overflow-hidden ${
+                overCol === col.id ? 'border-sky-400' : 'border-slate-800'
+              } ${col.colorClass}`}
+            >
+              <div className={`p-3 border-b border-slate-800 flex justify-between items-center shrink-0 ${col.headerBg}`}>
+                <div>
+                  <h3 className={`font-bold text-xs sm:text-sm ${col.textColor}`}>{col.title}</h3>
+                  <p className="text-[10px] text-slate-500">{col.hint}</p>
+                </div>
+                <span className="bg-black/40 text-gray-300 px-2 py-0.5 rounded-full text-[10px] font-black border border-slate-700">
+                  {colItems.length}
+                </span>
+              </div>
+              <div className="p-2.5 space-y-3 flex-1 min-h-0 overflow-y-auto">
+                {colItems.length === 0 ? (
+                  <div className="text-center py-10 opacity-30">
+                    <i className="fa-solid fa-inbox text-2xl mb-1.5"></i>
+                    <p className="text-xs">{loading ? 'Đang tải...' : 'Chưa có máy'}</p>
+                  </div>
+                ) : (
+                  colItems.map(renderCard)
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {standardizing && (
+        <StandardizeModal
+          machine={standardizing}
+          options={options}
+          showToast={showToast}
+          onClose={() => setStandardizing(null)}
+          onSaved={() => {
+            setStandardizing(null);
+            reload();
+          }}
+        />
+      )}
+    </div>
+  );
+}
 
 function ReceptionApp() {
   const [loading, setLoading] = useState(false);
@@ -1060,6 +1814,10 @@ function ReceptionApp() {
       extra = { staffName: staffFilter, staffRole: staffRoleFilter, from: dateFrom, to: dateTo }
     ) => {
       const reqId = ++searchReqIdRef.current;
+      if (wf === 'cleaning') {
+        setLoading(false);
+        return;
+      }
       try {
         setLoading(true);
         const params = new URLSearchParams({
@@ -1086,7 +1844,7 @@ function ReceptionApp() {
           return;
         }
 
-        params.set('workflow', wf || 'all');
+        params.set('workflow', wf || 'repair');
         params.set('page', '1');
         params.set('limit', '200');
         const res = await fetch(`${API_BASE}/search?${params}`);
@@ -1250,6 +2008,14 @@ function ReceptionApp() {
           headerBg: 'bg-[#1c080d]',
           textColor: 'text-rose-400',
           items: repairRecords.filter(r => (r.status || '').toLowerCase() === 'cancelled' || r.repair_result === 'failed')
+        },
+        {
+          id: 'repair_returned',
+          title: '5. Đã Bàn Giao',
+          colorClass: 'border-t-4 border-sky-500',
+          headerBg: 'bg-[#081524]',
+          textColor: 'text-sky-400',
+          items: repairRecords.filter(r => (r.status || '').toLowerCase() === 'returned' && r.repair_result !== 'failed')
         }
       ];
     }
@@ -1322,33 +2088,7 @@ function ReceptionApp() {
       ];
     }
 
-    return [
-      {
-        id: 'all_received',
-        title: 'Đang Xử Lý',
-        colorClass: 'border-t-4 border-sky-500',
-        headerBg: 'bg-[#081524]',
-        textColor: 'text-sky-400',
-        items: scopedRecords.filter(r =>
-          r.status !== 'returned' &&
-          r.status !== 'cancelled' &&
-          (r.storage_status || '').toLowerCase() !== 'destroyed' &&
-          (r.delivery_status || '').toLowerCase() !== 'failed'
-        )
-      },
-      {
-        id: 'all_returned',
-        title: 'Đã Bàn Giao',
-        colorClass: 'border-t-4 border-emerald-500',
-        headerBg: 'bg-[#061711]',
-        textColor: 'text-emerald-400',
-        items: scopedRecords.filter(r =>
-          r.status === 'returned' ||
-          (r.storage_status || '').toLowerCase() === 'dispatched' ||
-          (r.delivery_status || '').toLowerCase() === 'delivered'
-        )
-      }
-    ];
+    return [];
   }, [records, installRecords, activeWorkflow, matchesUniversalFilters]);
 
   const handleDeleteConfirm = async () => {
@@ -2302,10 +3042,10 @@ function ReceptionApp() {
               <i className={`fa-solid ${loading ? 'fa-spinner animate-spin text-sky-400' : 'fa-magnifying-glass text-gray-400'} absolute left-3.5 top-2.5 text-sm`}></i>
               <input
                 type="text"
-                placeholder="Tìm SĐT, tên khách, mã phiếu, serial, nhân viên..."
+                placeholder={activeWorkflow === 'cleaning' ? 'Tìm model, serial, KTV, cấu hình, nhãn...' : 'Tìm SĐT, tên khách, mã phiếu, serial, nhân viên...'}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-10 pr-8 py-2 bg-[#0a0f1d]/70 border border-slate-700 rounded-l-lg text-sm text-white focus:border-sky-400 outline-none"
+                className={`w-full pl-10 pr-8 py-2 bg-[#0a0f1d]/70 border border-slate-700 text-sm text-white focus:border-sky-400 outline-none ${activeWorkflow === 'cleaning' ? 'rounded-lg' : 'rounded-l-lg'}`}
               />
               {searchQuery && (
                 <button
@@ -2320,6 +3060,7 @@ function ReceptionApp() {
             </div>
 
             {/* Nút mở Popover Bộ lọc đa dụng */}
+            {activeWorkflow !== 'cleaning' && (
             <button
               type="button"
               onClick={() => setIsFilterOpen((prev) => !prev)}
@@ -2338,9 +3079,10 @@ function ReceptionApp() {
                 </span>
               )}
             </button>
+            )}
 
             {/* POPOVER BỘ LỌC ĐA DỤNG CHO MỌI QUY TRÌNH */}
-            {isFilterOpen && (
+            {isFilterOpen && activeWorkflow !== 'cleaning' && (
               <div className="absolute left-0 right-0 sm:left-auto sm:right-0 top-11 z-40 sm:w-[400px] bg-[#0e1424] border border-slate-700 rounded-xl shadow-2xl p-4 space-y-3.5 text-xs">
                 <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                   <span className="font-bold text-sky-400 flex items-center gap-1.5">
@@ -2482,7 +3224,7 @@ function ReceptionApp() {
           </div>
 
           {/* THẺ CHIP HIỂN THỊ NHANH CÁC BỘ LỌC ĐANG BẬT NGAY CẠNH THANH TÌM KIẾM */}
-          {activeFilterCount > 0 && (
+          {activeFilterCount > 0 && activeWorkflow !== 'cleaning' && (
             <div className="flex flex-wrap items-center gap-1.5">
               {(staffFilter || staffRoleFilter !== 'all') && (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[11px] font-semibold">
@@ -2596,6 +3338,9 @@ function ReceptionApp() {
         </div>
 
         {/* BẢNG KANBAN CUỘN ĐỒNG BỘ */}
+        {activeWorkflow === 'cleaning' ? (
+          <CleaningBoard searchQuery={searchQuery} showToast={showToast} />
+        ) : (
         <div className="kanban-container hide-scrollbar flex-1 items-start">
           {kanbanColumns.map(col => (
             <div key={col.id} className={`kanban-col min-w-[280px] sm:min-w-[320px] flex-1 shrink-0 flex flex-col bg-[#0f1424] rounded-xl border border-slate-800 shadow-lg overflow-hidden ${col.colorClass}`}>
@@ -3058,6 +3803,7 @@ function ReceptionApp() {
             </div>
           ))}
         </div>
+        )}
       </div>
 
       {/* MODAL CẢNH BÁO XÓA CẨN THẬN */}

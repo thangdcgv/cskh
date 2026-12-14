@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from database import settings, supabase, supabase_admin
 from routers.auth import get_current_user, get_current_user_or_redirect
 from routers.permissions import can_access, can_modify_warranty_record
+from routers.refurbished_machines import mark_refurbished_machines_sold_by_serial
 from templates_config import templates
 from websocket_manager import manager
 try:
@@ -1135,6 +1136,16 @@ async def create_installation_warranties(
         code, msg = result["error"]
         return JSONResponse(status_code=code, content={"status": "error", "message": msg})
 
+    created_or_updated = result.get("created") or result.get("records") or []
+    sold_serials = [r.get("serial_number") for r in created_or_updated if r.get("serial_number")]
+    if sold_serials:
+        await mark_refurbished_machines_sold_by_serial(
+            serial_numbers=sold_serials,
+            sold_source="warranty",
+            sold_ref_id=order_id,
+            actor_name=result.get("created_by") or result.get("updated_by") or "Hệ thống",
+        )
+
     if result.get("already_exists"):
         return {
             "success": True,
@@ -1394,7 +1405,15 @@ async def update_installation_warranties(
     if "error" in result:
         code, msg = result["error"]
         return JSONResponse(status_code=code, content={"status": "error", "message": msg})
-
+    created_or_updated = result.get("created") or result.get("records") or []
+    sold_serials = [r.get("serial_number") for r in created_or_updated if r.get("serial_number")]
+    if sold_serials:
+        await mark_refurbished_machines_sold_by_serial(
+            serial_numbers=sold_serials,
+            sold_source="warranty",
+            sold_ref_id=order_id,
+            actor_name=result.get("created_by") or result.get("updated_by") or "Hệ thống",
+        )
     return {
         "success": True,
         "status": "success",

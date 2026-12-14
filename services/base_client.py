@@ -32,9 +32,11 @@ class BaseClient:
             "base_warranty_token": os.getenv("BASE_WARRANTY_TOKEN", "").strip(),
             "base_recept_token": os.getenv("BASE_RECEPT_TOKEN", "").strip(),
             "base_table_token": os.getenv("BASE_TABLE_TOKEN", "").strip(),
+            "base_cleaning_token": os.getenv("BASE_CLEANING_TOKEN", "").strip(),
             "workflow_repair_id": os.getenv("WORKFLOW_REPAIR_ID", "18190").strip(),
             "workflow_storage_id": os.getenv("WORKFLOW_STORAGE_ID", "18720").strip(),
             "workflow_delivery_id": os.getenv("WORKFLOW_DELIVERY_ID", "18249").strip(),
+            "workflow_cleaning_id": os.getenv("WORKFLOW_CLEANING_ID", "19844").strip(),
         }
 
     def _current_ttl(self) -> float:
@@ -81,6 +83,31 @@ class BaseClient:
         app = (app_name or "repair").strip().lower()
         settings = await self._get_settings()
 
+        if app in {"cleaning", "ktdm"}:
+            wf_id = (
+                settings.get("base_cleaning_workflow_id")
+                or settings.get("workflow_cleaning_id")
+                or settings.get("workflow_cleaning")
+                or "19844"
+            ).strip()
+            token = settings.get("base_cleaning_token", "").strip()
+            if not token:
+                raw_create = settings.get("base_cleaning_webhook_create_url", "").strip()
+                if raw_create and not raw_create.lower().startswith(("http://", "https://")):
+                    token = raw_create
+            if not token:
+                for fb_key in (
+                    "base_recept_token",
+                    "base_repair_token",
+                    "base_storage_token",
+                    "base_delivery_token",
+                    "base_warranty_token",
+                ):
+                    if settings.get(fb_key, "").strip():
+                        token = settings[fb_key].strip()
+                        break
+            return token, wf_id
+
         token_key = f"base_{app}_token"
         wf_key = f"workflow_{app}_id"
         wf_key_alt = f"workflow_{app}"
@@ -101,7 +128,7 @@ class BaseClient:
         if not jid:
             return None
 
-        apps_order = preferred_apps or ["storage", "delivery", "repair"]
+        apps_order = preferred_apps or ["storage", "delivery", "repair", "cleaning"]
         tried_tokens = set()
 
         async with httpx.AsyncClient(timeout=8.0) as client:

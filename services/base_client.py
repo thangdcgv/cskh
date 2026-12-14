@@ -79,6 +79,42 @@ class BaseClient:
 
         return merged
 
+    _TOKEN_ERR_MARKERS = (
+        "access_token_invalid",
+        "access_token_v2_invalid",
+        "access_token_v2_not_found",
+        "access_token_v2_expired",
+    )
+
+    def _get_candidate_tokens(self, app_name: str, settings: Dict[str, str]) -> List[tuple[str, str]]:
+        app = (app_name or "repair").strip().lower()
+        candidates: List[tuple[str, str]] = []
+        seen = set()
+
+        def _add(label: str, raw_val: Optional[str]):
+            val = str(raw_val or "").strip()
+            if val and val.lower() != "none" and not val.lower().startswith(("http://", "https://")) and val not in seen:
+                seen.add(val)
+                candidates.append((label, val))
+
+        if app in {"cleaning", "ktdm"}:
+            _add("base_cleaning_token", settings.get("base_cleaning_token"))
+            _add("base_cleaning_webhook_create_url", settings.get("base_cleaning_webhook_create_url"))
+            for fb_key in (
+                "base_recept_token",
+                "base_repair_token",
+                "base_storage_token",
+                "base_delivery_token",
+                "base_warranty_token",
+                "base_table_token",
+            ):
+                _add(fb_key, settings.get(fb_key))
+            return candidates
+
+        token_key = f"base_{app}_token"
+        _add(token_key, settings.get(token_key))
+        return candidates
+
     async def get_token_and_wf(self, app_name: str = "repair") -> tuple[str, str]:
         app = (app_name or "repair").strip().lower()
         settings = await self._get_settings()
@@ -90,31 +126,13 @@ class BaseClient:
                 or settings.get("workflow_cleaning")
                 or "19844"
             ).strip()
-            token = settings.get("base_cleaning_token", "").strip()
-            if not token:
-                raw_create = settings.get("base_cleaning_webhook_create_url", "").strip()
-                if raw_create and not raw_create.lower().startswith(("http://", "https://")):
-                    token = raw_create
-            if not token:
-                for fb_key in (
-                    "base_recept_token",
-                    "base_repair_token",
-                    "base_storage_token",
-                    "base_delivery_token",
-                    "base_warranty_token",
-                ):
-                    if settings.get(fb_key, "").strip():
-                        token = settings[fb_key].strip()
-                        break
-            return token, wf_id
+        else:
+            wf_key = f"workflow_{app}_id"
+            wf_key_alt = f"workflow_{app}"
+            wf_id = (settings.get(wf_key) or settings.get(wf_key_alt, "")).strip()
 
-        token_key = f"base_{app}_token"
-        wf_key = f"workflow_{app}_id"
-        wf_key_alt = f"workflow_{app}"
-
-        token = settings.get(token_key, "").strip()
-        wf_id = (settings.get(wf_key) or settings.get(wf_key_alt, "")).strip()
-
+        candidates = self._get_candidate_tokens(app, settings)
+        token = candidates[0][1] if candidates else ""
         return token, wf_id
 
     async def fetch_job_detail(
@@ -128,35 +146,47 @@ class BaseClient:
         if not jid:
             return None
 
+        settings = await self._get_settings()
         apps_order = preferred_apps or ["storage", "delivery", "repair", "cleaning"]
-        tried_tokens = set()
+        token_candidates: List[tuple[str, str]] = []
+        seen_tokens = set()
+
+        for app in apps_order:
+            for label, tok in self._get_candidate_tokens(app, settings):
+                if tok not in seen_tokens:
+                    seen_tokens.add(tok)
+                    token_candidates.append((f"{app}:{label}", tok))
 
         async with httpx.AsyncClient(timeout=8.0) as client:
-            for app in apps_order:
-                token, _ = await self.get_token_and_wf(app)
-                if not token or token in tried_tokens:
-                    continue
-                tried_tokens.add(token)
-
-                try:
-                    res = await client.post(
-                        f"{BASE_API_URL}/job/get",
-                        data={"access_token": token, "id": jid},
-                    )
-                    if res.status_code != 200:
-                        continue
-                    data = res.json()
-                    if not isinstance(data, dict):
-                        continue
-                    job_obj = data.get("job") or data.get("data")
-                    if isinstance(job_obj, dict) and str(job_obj.get("id") or "").strip():
-                        logger.info(
-                            f"🔎 [BASE-JOB-GET] Lấy chi tiết job {jid} thành công qua token [{app}] "
-                            f"(wf={job_obj.get('workflow_id') or job_obj.get('wf_id')})"
+            for label, token in token_candidates:
+                for key_name in ("access_token_v2", "access_token"):
+                    try:
+                        res = await client.post(
+                            f"{BASE_API_URL}/job/get",
+                            data={key_name: token, "id": jid},
                         )
-                        return job_obj
-                except Exception as e:
-                    logger.warning(f"[BASE-JOB-GET] Lỗi gọi job/get ({app}, job={jid}): {e}")
+                        if res.status_code != 200:
+                            continue
+                        data = res.json()
+                        if not isinstance(data, dict):
+                            continue
+
+                        resp_code = data.get("code")
+                        if resp_code is not None and str(resp_code).strip() not in {"1", "200"}:
+                            err_msg = str(data.get("message") or "").lower()
+                            if any(m in err_msg for m in self._TOKEN_ERR_MARKERS):
+                                continue
+                            break
+
+                        job_obj = data.get("job") or data.get("data")
+                        if isinstance(job_obj, dict) and str(job_obj.get("id") or "").strip():
+                            logger.info(
+                                f"🔎 [BASE-JOB-GET] Lấy chi tiết job {jid} thành công qua [{label}] ({key_name}) "
+                                f"(wf={job_obj.get('workflow_id') or job_obj.get('wf_id')})"
+                            )
+                            return job_obj
+                    except Exception as e:
+                        logger.warning(f"[BASE-JOB-GET] Lỗi gọi job/get ({label}, {key_name}, job={jid}): {e}")
 
         return None
 
@@ -191,46 +221,95 @@ class BaseClient:
 
         return None
 
-    async def fetch_jobs(self, app_name: str = "repair") -> Optional[List[dict]]:
+    async def fetch_jobs(
+        self, app_name: str = "repair", max_items: Optional[int] = None
+    ) -> Optional[List[dict]]:
         """
-        Lấy TOÀN BỘ Jobs của workflow trên Base (có phân trang).
-        Chỉ trả về danh sách khi chắc chắn đã lấy xong; bất kỳ lỗi nào đều trả về None.
+        Lấy danh sách Jobs của workflow trên Base.
+        Nếu truyền max_items (vd: 10, 20, 50), chỉ lấy đúng số lượng job mới nhất.
         """
         app = (app_name or "repair").strip().lower()
-        token, wf_id = await self.get_token_and_wf(app)
+        settings = await self._get_settings()
+        _, wf_id = await self.get_token_and_wf(app)
+        token_candidates = self._get_candidate_tokens(app, settings)
 
-        if not token or not wf_id:
-            logger.error(f"Thiếu Token hoặc Workflow ID cho app: {app}")
+        if not token_candidates or not wf_id:
+            logger.warning(
+                f"⚠️ [BASE-CONFIG] Thiếu Token hoặc Workflow ID cho app '{app}' (tokens={len(token_candidates)}, wf_id='{wf_id}')"
+            )
             return None
 
+        page_limit = min(PAGE_LIMIT, max_items) if (max_items and max_items > 0) else PAGE_LIMIT
         all_jobs: List[dict] = []
         seen_ids = set()
         page = 0
         empty_streak = 0
+        active_auth: Optional[tuple[str, str, str]] = None
 
         async with httpx.AsyncClient(timeout=20.0) as client:
             while page < MAX_PAGES:
-                data = await self._post_page_with_retry(
-                    client=client,
-                    url=f"{BASE_API_URL}/jobs/get",
-                    form_data={
-                        "access_token": token,
-                        "workflow_id": wf_id,
-                        "limit": PAGE_LIMIT,
-                        "page": page,
-                        "type": "all",
-                    },
-                    app_name=app,
-                    page=page,
-                )
+                data: Optional[dict] = None
 
-                if data is None:
-                    return None
+                if active_auth is None:
+                    last_err_text = ""
+                    for tok_label, tok_val in token_candidates:
+                        for key_name in ("access_token_v2", "access_token"):
+                            resp_data = await self._post_page_with_retry(
+                                client=client,
+                                url=f"{BASE_API_URL}/jobs/get",
+                                form_data={
+                                    key_name: tok_val,
+                                    "workflow_id": wf_id,
+                                    "limit": page_limit,
+                                    "page": page,
+                                    "type": "all",
+                                },
+                                app_name=app,
+                                page=page,
+                            )
+                            if resp_data is None:
+                                return None
 
-                resp_code = data.get("code")
-                if resp_code is not None and str(resp_code).strip() not in {"1", "200"}:
-                    logger.error(f"Base API báo lỗi ({app}, page {page}): {str(data)[:300]}")
-                    return None
+                            resp_code = resp_data.get("code")
+                            if resp_code is not None and str(resp_code).strip() not in {"1", "200"}:
+                                last_err_text = str(resp_data)[:300]
+                                err_msg = str(resp_data.get("message") or "").lower()
+                                if any(m in err_msg for m in self._TOKEN_ERR_MARKERS):
+                                    continue
+                                logger.error(f"Base API báo lỗi ({app}, page {page}): {last_err_text}")
+                                return None
+
+                            active_auth = (tok_label, tok_val, key_name)
+                            data = resp_data
+                            break
+                        if active_auth is not None:
+                            break
+
+                    if active_auth is None or data is None:
+                        logger.error(f"Base API báo lỗi xác thực ({app}, page {page}): {last_err_text}")
+                        return None
+                else:
+                    tok_label, tok_val, key_name = active_auth
+                    data = await self._post_page_with_retry(
+                        client=client,
+                        url=f"{BASE_API_URL}/jobs/get",
+                        form_data={
+                            key_name: tok_val,
+                            "workflow_id": wf_id,
+                            "limit": page_limit,
+                            "page": page,
+                            "type": "all",
+                        },
+                        app_name=app,
+                        page=page,
+                    )
+                    if data is None:
+                        return None
+
+                    resp_code = data.get("code")
+                    if resp_code is not None and str(resp_code).strip() not in {"1", "200"}:
+                        logger.error(f"Base API báo lỗi ({app}, page {page}): {str(data)[:300]}")
+                        return None
 
                 jobs = data.get("jobs") or []
                 if isinstance(jobs, dict):
@@ -250,6 +329,10 @@ class BaseClient:
                     all_jobs.append(j)
                     new_count += 1
 
+                if max_items and max_items > 0 and len(all_jobs) >= max_items:
+                    all_jobs = all_jobs[:max_items]
+                    break
+
                 if new_count == 0:
                     empty_streak += 1
                     if empty_streak >= MAX_EMPTY_STREAK:
@@ -264,7 +347,7 @@ class BaseClient:
 
         states = Counter(str(j.get("state") or "").strip().lower() for j in all_jobs)
         logger.info(
-            f"[BASE] fetch_jobs({app}): {len(all_jobs)} job / {page + 1} trang | states={dict(states)}"
+            f"[BASE] fetch_jobs({app}): {len(all_jobs)} job / {page + 1} trang | auth={active_auth[0] if active_auth else 'N/A'} | states={dict(states)}"
         )
         return all_jobs
 

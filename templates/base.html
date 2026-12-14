@@ -772,10 +772,13 @@ html:is(.light-theme, .warm-theme) .text-rose-100 { color: #9f1239 !important; }
 </style>
 </head>
 <body>
-
+<!-- Header -->
+{% set _nav_user = current_user if current_user is defined else (user if user is defined else none) %}
+{% set _nav_dept = (_nav_user.department | string | trim | upper) if (_nav_user and _nav_user.department) else '' %}
+{% set _home_url = '/inventory/manage' if _nav_dept in ['GN', 'KTDM'] else '/' %}
 <!-- Header -->
 <header class="app-header">
-  <a href="/" class="home-btn" title="Trang chủ">
+  <a href="{{ _home_url }}" class="home-btn" title="Trang chủ">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
       <polyline points="9 22 9 12 15 12 15 22"></polyline>
@@ -835,7 +838,7 @@ html:is(.light-theme, .warm-theme) .text-rose-100 { color: #9f1239 !important; }
   {% set current_path = request.url.path if (request and request.url) else '' %}
 
   <!-- Lễ Tân -->
-  <a href="/" class="nav-item {% if current_path == '/' or '/reception' in current_path %}active{% endif %}">
+  <a href="/?view=reception" class="nav-item {% if current_path == '/' or '/reception' in current_path %}active{% endif %}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
       <rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect>
@@ -854,20 +857,12 @@ html:is(.light-theme, .warm-theme) .text-rose-100 { color: #9f1239 !important; }
     <span>Hàng chờ</span>
   </a>
 
-  <!-- Kho Máy Dọn -->
-  <a href="/api/v1/cleaned-printers/page" class="nav-item {% if '/cleaned-printers' in current_path or '/may-don' in current_path %}active{% endif %}">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
-      <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
-      <line x1="12" y1="22.08" x2="12" y2="12"></line>
-    </svg>
-    <span>Kho máy dọn</span>
-  </a>
-
   <!-- Nhập hàng (Phân quyền động qua RBAC) -->
   {% set _u = current_user if current_user is defined else (user if user is defined else none) %}
-  {% if _u and can_access('inventory_scan', _u) %}
-  <a href="/inventory/scan" class="nav-item {% if '/inventory' in current_path %}active{% endif %}">
+  {% set _can_manage_inv = _u and (can_access('inventory_admin', _u) or _nav_dept in ['GN', 'KTDM']) %}
+  {% set _can_scan_inv = _u and can_access('inventory_scan', _u) %}
+  {% if _can_manage_inv or _can_scan_inv %}
+  <a href="{{ '/inventory/manage' if _can_manage_inv else '/inventory/scan' }}" class="nav-item {% if '/inventory' in current_path %}active{% endif %}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M3 7V5a2 2 0 0 1 2-2h2"></path>
       <path d="M17 3h2a2 2 0 0 1 2 2v2"></path>

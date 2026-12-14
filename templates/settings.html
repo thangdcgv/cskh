@@ -209,6 +209,51 @@ tr:hover td {
   border-color: rgba(248, 113, 113, 0.4);
   color: #fff1f2;
 }
+/* Tabs Navigation */
+.settings-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.45rem;
+  overflow-x: auto;
+  padding: 0.4rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-card);
+  scrollbar-width: none;
+}
+.settings-tabs::-webkit-scrollbar { display: none; }
+.tab-btn {
+  flex: 1 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.65rem 1rem;
+  border-radius: 0.6rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  white-space: nowrap;
+}
+.tab-btn:hover {
+  color: var(--text-main);
+  background: rgba(148, 163, 184, 0.08);
+}
+.tab-btn.active {
+  color: var(--primary-light);
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.3);
+}
+.tab-panel { display: none; }
+.tab-panel.active { display: block; animation: fadeTab 0.18s ease-out; }
+@keyframes fadeTab {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 </style>
 {% endblock %}
 
@@ -240,263 +285,323 @@ tr:hover td {
   </div>
 
   <!-- SECTION 1: CẤU HÌNH QUY TRÌNH BASE.VN (WORKFLOW IDS) -->
-  <div class="section-card">
-    <h2 class="section-title">
-      <i class="fa-solid fa-diagram-project text-purple-400"></i> Mã Quy Trình Base.vn (Workflow IDs)
-    </h2>
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-      <div>
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">ID Quy Trình Sửa Chữa</label>
-        <input type="text" id="workflow_repair_id" placeholder="VD: 20025" class="form-input font-monospace">
-        <p class="hint-text">Quy trình xử lý máy sửa chữa mặc định</p>
-      </div>
-      <div>
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">ID Quy Trình Lưu Kho</label>
-        <input type="text" id="workflow_storage_id" placeholder="VD: 20036" class="form-input font-monospace">
-        <p class="hint-text">Quy trình quản lý nhập/xuất kho thiết bị</p>
-      </div>
-      <div>
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">ID Quy Trình Giao Nhận</label>
-        <input type="text" id="workflow_delivery_id" placeholder="VD: 20037" class="form-input font-monospace">
-        <p class="hint-text">Quy trình giao hàng / trả máy khách</p>
-      </div>
-      <div>
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">ID Quy Trình Lắp Đặt (KTLĐ)</label>
-        <input type="text" id="workflow_install_id" placeholder="VD: 20038" class="form-input font-monospace">
-        <p class="hint-text">Quy trình kỹ thuật lắp đặt & cấp bảo hành</p>
-      </div>
-    </div>
+  <!-- Thanh điều hướng 4 Tab -->
+  <div class="settings-tabs" role="tablist">
+    <button type="button" class="tab-btn active" data-tab="workflows" onclick="switchSettingsTab('workflows')">
+      <i class="fa-solid fa-diagram-project text-purple-400"></i> Quy Trình & Webhook
+    </button>
+    <button type="button" class="tab-btn" data-tab="tokens" onclick="switchSettingsTab('tokens')">
+      <i class="fa-solid fa-key text-amber-400"></i> API Tokens & Tài Khoản Base
+    </button>
+    <button type="button" class="tab-btn" data-tab="company" onclick="switchSettingsTab('company')">
+      <i class="fa-solid fa-building text-emerald-400"></i> Doanh Nghiệp, SMS & Bảo Hành
+    </button>
+    <button type="button" class="tab-btn" data-tab="mappings" onclick="switchSettingsTab('mappings')">
+      <i class="fa-solid fa-route text-sky-400"></i> Ánh Xạ Trạng Thái
+    </button>
   </div>
 
-  <!-- SECTION 2: DANH SÁCH BASE API TOKENS -->
-  <div class="section-card">
-    <h2 class="section-title">
-      <i class="fa-solid fa-key text-amber-400"></i> API Access Tokens (Base.vn Apps)
-    </h2>
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <div>
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Token App Sửa Chữa (Repair)</label>
-        <div class="input-group">
-          <input type="password" id="base_repair_token" placeholder="Token ứng dụng Repair..." class="form-input font-monospace">
-          <button type="button" onclick="toggleSecret('base_repair_token')" title="Hiện/Ẩn">
-            <i class="fa-regular fa-eye" id="base_repair_token_icon"></i>
-          </button>
+  <!-- TAB 1: QUY TRÌNH BASE.VN & WEBHOOK -->
+  <div id="panel-workflows" class="tab-panel active space-y-4">
+    <div class="section-card mb-0">
+      <h2 class="section-title">
+        <i class="fa-solid fa-diagram-project text-purple-400"></i> Mã Quy Trình Base.vn (5 Workflow IDs)
+      </h2>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">1. Sửa Chữa (KTSC)</label>
+          <input type="text" id="workflow_repair_id" placeholder="18190" oninput="renderWebhookUrls()" class="form-input font-monospace">
+          <p class="hint-text">Tiếp nhận & sửa chữa</p>
         </div>
-        <p class="hint-text">Dùng để gọi API đối soát & thao tác trên Workflow Sửa chữa</p>
-      </div>
-
-      <div>
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Token App Bảo Hành (Warranty)</label>
-        <div class="input-group">
-          <input type="password" id="base_warranty_token" placeholder="Token ứng dụng Warranty..." class="form-input font-monospace">
-          <button type="button" onclick="toggleSecret('base_warranty_token')" title="Hiện/Ẩn">
-            <i class="fa-regular fa-eye" id="base_warranty_token_icon"></i>
-          </button>
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">2. Lưu Kho</label>
+          <input type="text" id="workflow_storage_id" placeholder="18720" oninput="renderWebhookUrls()" class="form-input font-monospace">
+          <p class="hint-text">Chờ giao / lưu kho</p>
         </div>
-        <p class="hint-text">Dùng để kết nối ứng dụng Quản lý Bảo hành</p>
-      </div>
-
-      <div>
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Token App Nhận - Trả (Recept&Return)</label>
-        <div class="input-group">
-          <input type="password" id="base_recept_token" placeholder="Token ứng dụng Recept&Return..." class="form-input font-monospace">
-          <button type="button" onclick="toggleSecret('base_recept_token')" title="Hiện/Ẩn">
-            <i class="fa-regular fa-eye" id="base_recept_token_icon"></i>
-          </button>
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">3. Giao Nhận (GN)</label>
+          <input type="text" id="workflow_delivery_id" placeholder="18249" oninput="renderWebhookUrls()" class="form-input font-monospace">
+          <p class="hint-text">Giao hàng & trả máy</p>
         </div>
-        <p class="hint-text">Dùng cho việc nhận máy và trả máy khách hàng</p>
-      </div>
-
-      <div>
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Token Base Table</label>
-        <div class="input-group">
-          <input type="password" id="base_table_token" placeholder="Token Base Table..." class="form-input font-monospace">
-          <button type="button" onclick="toggleSecret('base_table_token')" title="Hiện/Ẩn">
-            <i class="fa-regular fa-eye" id="base_table_token_icon"></i>
-          </button>
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">4. Lắp Đặt (KTLĐ)</label>
+          <input type="text" id="workflow_install_id" placeholder="18191" oninput="renderWebhookUrls()" class="form-input font-monospace">
+          <p class="hint-text">Lắp đặt & cấp bảo hành</p>
         </div>
-        <p class="hint-text">Dùng khi ghi dữ liệu bảng biểu Base Table</p>
-      </div>
-    </div>
-  </div>
-
-  <!-- SECTION 3: BẢO MẬT WEBHOOK & THÔNG SỐ HỆ THỐNG -->
-  <div class="section-card">
-    <h2 class="section-title">
-      <i class="fa-solid fa-shield-halved text-sky-400"></i> Bảo Mật Webhook & Hệ Thống
-    </h2>
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <div>
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Shared Secret Token (Webhook)</label>
-        <div class="input-group">
-          <input type="password" id="base_shared_secret" placeholder="Mã bí mật Webhook..." class="form-input font-monospace">
-          <button type="button" onclick="toggleSecret('base_shared_secret')" title="Hiện/Ẩn">
-            <i class="fa-regular fa-eye" id="base_shared_secret_icon"></i>
-          </button>
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">5. Dọn Máy (KTDM)</label>
+          <input type="text" id="base_cleaning_workflow_id" placeholder="19844" oninput="renderWebhookUrls()" class="form-input font-monospace">
+          <p class="hint-text">Dọn máy kho hoàn thiện</p>
         </div>
-        <p class="hint-text">So khớp với Header <code>x-base-secret</code> từ Base.vn</p>
+      </div>
+    </div>
+
+    <div class="section-card mb-0">
+      <h2 class="section-title">
+        <i class="fa-solid fa-shield-halved text-sky-400"></i> Bảo Mật Webhook & Cache Hệ Thống
+      </h2>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Shared Secret Chung (Webhook)</label>
+          <div class="input-group">
+            <input type="password" id="base_shared_secret" placeholder="Mã bí mật Webhook..." oninput="renderWebhookUrls()" class="form-input font-monospace">
+            <button type="button" onclick="toggleSecret('base_shared_secret')" title="Hiện/Ẩn">
+              <i class="fa-regular fa-eye" id="base_shared_secret_icon"></i>
+            </button>
+          </div>
+          <p class="hint-text">Dùng cho tất cả quy trình Base gửi về</p>
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Secret Riêng Dọn Máy (Tùy chọn)</label>
+          <div class="input-group">
+            <input type="password" id="base_cleaning_shared_secret" placeholder="Để trống nếu dùng Secret chung..." oninput="renderWebhookUrls()" class="form-input font-monospace">
+            <button type="button" onclick="toggleSecret('base_cleaning_shared_secret')" title="Hiện/Ẩn">
+              <i class="fa-regular fa-eye" id="base_cleaning_shared_secret_icon"></i>
+            </button>
+          </div>
+          <p class="hint-text">Ưu tiên cho WF #19844 nếu khác Secret chung</p>
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Thời Gian Cache TTL (Giây)</label>
+          <input type="number" id="cache_ttl_seconds" min="10" max="3600" placeholder="60" class="form-input font-monospace">
+          <p class="hint-text">Thời gian lưu RAM cấu hình tại server (60s)</p>
+        </div>
       </div>
 
-      <div>
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">SĐT Hotline SMS</label>
-        <input type="text" id="sms_hotline" placeholder="VD: 0795570381" class="form-input font-monospace">
-        <p class="hint-text">Số hotline đính kèm ở cuối tin nhắn SMS xác nhận phiếu</p>
-      </div>
-
-      <div>
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Tên Miền Tra Cứu (Tracking Domain)</label>
-        <input type="text" id="tracking_domain" placeholder="VD: cskh-nu.vercel.app" class="form-input font-monospace">
-        <p class="hint-text">Tên miền trang tra cứu tiến độ đính kèm trong SMS</p>
-      </div>
-
-      <div>
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Thời Gian Cache TTL (Giây)</label>
-        <input type="number" id="cache_ttl_seconds" min="10" max="3600" placeholder="60" class="form-input font-monospace">
-        <p class="hint-text">Thời gian lưu RAM cấu hình tại server (Khuyên dùng: 60s)</p>
+      <!-- Bảng Copy nhanh Endpoint Webhook -->
+      <div class="mt-5 pt-4 border-t border-[var(--border-color)]">
+        <p class="text-xs font-bold uppercase text-slate-300 mb-2.5 flex items-center gap-1.5">
+          <i class="fa-solid fa-link text-sky-400"></i> URL Webhook Gắn Vào Cài Đặt Từng Quy Trình Trên Base.vn
+        </p>
+        <div id="webhookUrlList" class="space-y-2"></div>
       </div>
     </div>
   </div>
 
-  <!-- SECTION 4: THÔNG TIN DOANH NGHIỆP & TRA CỨU BẢO HÀNH (PUBLIC CONFIGS) -->
-  <div class="section-card">
-    <h2 class="section-title">
-      <i class="fa-solid fa-building text-emerald-400"></i> Thông Tin Doanh Nghiệp & Tra Cứu Bảo Hành
-    </h2>
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <div>
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Tên Công Ty / Cửa Hàng</label>
-        <input type="text" id="company_name" placeholder="VD: CÔNG TY TNHH MÁY IN ĐẠI THÀNH" class="form-input">
-        <p class="hint-text">Hiển thị ở Header/Footer và tiêu đề phiếu bảo hành</p>
+  <!-- TAB 2: API TOKENS & TÀI KHOẢN BASE.VN -->
+  <div id="panel-tokens" class="tab-panel space-y-4">
+    <div class="section-card mb-0">
+      <h2 class="section-title">
+        <i class="fa-solid fa-key text-amber-400"></i> API Access Tokens (Base.vn Apps)
+      </h2>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Token Base Workflow Chính (Repair / Kho / GN / KTLĐ)</label>
+          <div class="input-group">
+            <input type="password" id="base_repair_token" placeholder="11195~..." class="form-input font-monospace">
+            <button type="button" onclick="toggleSecret('base_repair_token')"><i class="fa-regular fa-eye" id="base_repair_token_icon"></i></button>
+          </div>
+          <p class="hint-text">Token chung cho cụm quy trình Workflow chính</p>
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Token App Bảo Hành (Warranty)</label>
+          <div class="input-group">
+            <input type="password" id="base_warranty_token" placeholder="Token ứng dụng Warranty..." class="form-input font-monospace">
+            <button type="button" onclick="toggleSecret('base_warranty_token')"><i class="fa-regular fa-eye" id="base_warranty_token_icon"></i></button>
+          </div>
+          <p class="hint-text">Kết nối ứng dụng Quản lý Bảo hành</p>
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Token App Nhận - Trả (Recept&Return)</label>
+          <div class="input-group">
+            <input type="password" id="base_recept_token" placeholder="Token ứng dụng Recept&Return..." class="form-input font-monospace">
+            <button type="button" onclick="toggleSecret('base_recept_token')"><i class="fa-regular fa-eye" id="base_recept_token_icon"></i></button>
+          </div>
+          <p class="hint-text">Dùng cho nhận máy và trả máy khách hàng</p>
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Token Base Table</label>
+          <div class="input-group">
+            <input type="password" id="base_table_token" placeholder="Token Base Table..." class="form-input font-monospace">
+            <button type="button" onclick="toggleSecret('base_table_token')"><i class="fa-regular fa-eye" id="base_table_token_icon"></i></button>
+          </div>
+          <p class="hint-text">Dùng khi ghi dữ liệu bảng biểu Base Table</p>
+        </div>
       </div>
 
-      <div>
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Địa Chỉ Trụ Sở</label>
-        <input type="text" id="company_address" placeholder="VD: 29/31 Nguyễn Văn Khối, P. Thông Tây Hội, TP.HCM" class="form-input">
-        <p class="hint-text">Địa chỉ công ty hiển thị ở footer trang tra cứu</p>
-      </div>
-
-      <div>
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Hotline Kỹ Thuật Bảo Hành</label>
-        <input type="text" id="hotline_warranty" placeholder="VD: 0795570381" class="form-input font-monospace">
-        <p class="hint-text">Số điện thoại tiếp nhận bảo hành</p>
-      </div>
-
-      <div>
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Hotline Kỹ Thuật Sửa Chữa</label>
-        <input type="text" id="hotline_repair" placeholder="VD: 0795570382" class="form-input font-monospace">
-        <p class="hint-text">Số điện thoại tư vấn dịch vụ sửa chữa</p>
-      </div>
-
-      <div>
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Hotline Phản Ánh Dịch Vụ</label>
-        <input type="text" id="hotline_feedback" placeholder="VD: 0938580406" class="form-input font-monospace">
-        <p class="hint-text">Số quản lý tiếp nhận phản ánh chất lượng</p>
-      </div>
-
-      <div>
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Đường Dẫn Logo Công Ty (URL)</label>
-        <input type="text" id="logo_url" placeholder="https://..." class="form-input font-monospace">
-        <p class="hint-text">URL hình ảnh Logo hiển thị trên đầu trang tra cứu</p>
-      </div>
-
-      <div>
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Trang Web Chính 1</label>
-        <input type="text" id="website_main" placeholder="https://www.mayindaithanh.com" class="form-input font-monospace">
-        <p class="hint-text">Link website chính thức 1</p>
-      </div>
-
-      <div>
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Trang Web Chính 2</label>
-        <input type="text" id="website_sub" placeholder="https://www.mayinsaigon.com" class="form-input font-monospace">
-        <p class="hint-text">Link website phụ hoặc chi nhánh</p>
-      </div>
-
-      <div class="md:col-span-2">
-        <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Link Thư Viện Hướng Dẫn Kỹ Thuật</label>
-        <input type="text" id="guide_url" placeholder="https://printer-guide.onrender.com" class="form-input font-monospace">
-        <p class="hint-text">Đường dẫn Banner hướng dẫn & xử lý lỗi ở Footer trang tra cứu</p>
-      </div>
+      <details class="mt-4 pt-3 border-t border-[var(--border-color)]">
+        <summary class="text-xs font-bold text-slate-400 hover:text-slate-200 cursor-pointer select-none">
+          + Token tách riêng theo từng Workflow (Tùy chọn nếu khác Token Workflow chính)
+        </summary>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-3">
+          <div>
+            <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Token Lưu Kho (Storage)</label>
+            <div class="input-group">
+              <input type="password" id="base_storage_token" placeholder="Để trống = dùng Token chính" class="form-input font-monospace">
+              <button type="button" onclick="toggleSecret('base_storage_token')"><i class="fa-regular fa-eye" id="base_storage_token_icon"></i></button>
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Token Giao Nhận (Delivery)</label>
+            <div class="input-group">
+              <input type="password" id="base_delivery_token" placeholder="Để trống = dùng Token chính" class="form-input font-monospace">
+              <button type="button" onclick="toggleSecret('base_delivery_token')"><i class="fa-regular fa-eye" id="base_delivery_token_icon"></i></button>
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Token Lắp Đặt (Install)</label>
+            <div class="input-group">
+              <input type="password" id="base_install_token" placeholder="Để trống = dùng Token chính" class="form-input font-monospace">
+              <button type="button" onclick="toggleSecret('base_install_token')"><i class="fa-regular fa-eye" id="base_install_token_icon"></i></button>
+            </div>
+          </div>
+        </div>
+      </details>
     </div>
 
-    <!-- Actions Save All Configs -->
-    <div class="flex justify-end mt-5 pt-3 border-t border-[var(--border-color)]">
-      <button id="btnSaveConfig" class="btn-default py-2.5 px-6 text-xs font-bold flex items-center gap-2" onclick="saveAllConfigs()">
-        <i class="fa-solid fa-floppy-disk"></i> <span>Lưu Tất Cả Cấu Hình</span>
-      </button>
-    </div>
-  </div>
-
-  <!-- SECTION 5: ĐIỀU KHOẢN & LƯU Ý BẢO HÀNH (WARRANTY TERMS) -->
-  <div class="section-card">
-    <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4 pb-3 border-b border-[var(--border-color)]">
-      <div>
-        <h2 class="section-title mb-0 border-0 p-0">
-          <i class="fa-solid fa-file-contract text-amber-400"></i> Quản Lý Điều Khoản Bảo Hành
-        </h2>
-        <p class="hint-text mt-1">Nội dung các gạch đầu dòng (Được bảo hành, Từ chối, Lưu ý) hiển thị ở trang tra cứu</p>
+    <div class="section-card mb-0">
+      <h2 class="section-title">
+        <i class="fa-solid fa-soap text-cyan-400"></i> Cấu Hình Đẩy Nhiệm Vụ Dọn Máy (#19844)
+      </h2>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="md:col-span-3">
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Token / URL API Tạo Thẻ Dọn Máy (19844)</label>
+          <div class="input-group">
+            <input type="password" id="base_cleaning_webhook_create_url" placeholder="11195~..." class="form-input font-monospace">
+            <button type="button" onclick="toggleSecret('base_cleaning_webhook_create_url')"><i class="fa-regular fa-eye" id="base_cleaning_webhook_create_url_icon"></i></button>
+          </div>
+          <p class="hint-text">Key <code>base_cleaning_webhook_create_url</code> — Dùng khi Kho đẩy serial máy lên Base #19844</p>
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Creator Username Mặc Định</label>
+          <input type="text" id="base_cleaning_creator_username" placeholder="VD: @tringuyen78" class="form-input font-monospace">
+          <p class="hint-text">Dùng khi tài khoản đăng nhập chưa gắn handle Base</p>
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Assignee Username Mặc Định</label>
+          <input type="text" id="base_cleaning_username" placeholder="VD: @ktdm_user" class="form-input font-monospace">
+          <p class="hint-text">Người thực thi mặc định nếu không chọn KTV trên Base</p>
+        </div>
       </div>
-      <button class="btn-default text-xs py-2 px-3 flex items-center gap-1.5" onclick="openTermModal()">
-        <i class="fa-solid fa-plus"></i> Thêm Điều Khoản
-      </button>
-    </div>
-
-    <div class="table-container">
-      <table>
-        <thead>
-          <tr>
-            <th style="width: 140px;">Phân loại</th>
-            <th>Nội dung điều khoản</th>
-            <th style="width: 90px;" class="text-center">Thứ tự</th>
-            <th style="width: 100px;" class="text-center">Trạng thái</th>
-            <th style="width: 100px;" class="text-right">Thao tác</th>
-          </tr>
-        </thead>
-        <tbody id="termsTableBody">
-          <tr>
-            <td colspan="5" class="text-center py-6 text-slate-400 text-xs">
-              <i class="fa-solid fa-spinner animate-spin mr-2"></i> Đang tải danh sách điều khoản...
-            </td>
-          </tr>
-        </tbody>
-      </table>
     </div>
   </div>
 
-  <!-- SECTION 6: ÁNH XẠ TRẠNG THÁI BASE STAGE -->
-  <div class="section-card">
-    <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4 pb-3 border-b border-[var(--border-color)]">
-      <div>
-        <h2 class="section-title mb-0 border-0 p-0">
-          <i class="fa-solid fa-route text-emerald-400"></i> Ánh Xạ Trạng Thái Giai Đoạn
-        </h2>
-        <p class="hint-text mt-1">Chuyển đổi tên giai đoạn (Base Stage) sang trạng thái chuẩn của Center Hub</p>
+  <!-- TAB 3: DOANH NGHIỆP, SMS & ĐIỀU KHOẢN BẢO HÀNH -->
+  <div id="panel-company" class="tab-panel space-y-4">
+    <div class="section-card mb-0">
+      <h2 class="section-title">
+        <i class="fa-solid fa-building text-emerald-400"></i> Thông Tin Doanh Nghiệp, SMS & Tra Cứu Bảo Hành
+      </h2>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Tên Công Ty / Cửa Hàng</label>
+          <input type="text" id="company_name" placeholder="VD: CÔNG TY TNHH MÁY IN ĐẠI THÀNH" class="form-input">
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Địa Chỉ Trụ Sở</label>
+          <input type="text" id="company_address" placeholder="VD: 29/31 Nguyễn Văn Khối, P. Thông Tây Hội, TP.HCM" class="form-input">
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Hotline Kỹ Thuật Bảo Hành</label>
+          <input type="text" id="hotline_warranty" placeholder="VD: 0795570381" class="form-input font-monospace">
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Hotline Kỹ Thuật Sửa Chữa</label>
+          <input type="text" id="hotline_repair" placeholder="VD: 0795570382" class="form-input font-monospace">
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Hotline Phản Ánh Dịch Vụ</label>
+          <input type="text" id="hotline_feedback" placeholder="VD: 0938580406" class="form-input font-monospace">
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">SĐT Hotline Hiển Thị Trong SMS</label>
+          <input type="text" id="sms_hotline" placeholder="VD: 0938580406" class="form-input font-monospace">
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Tên Miền Tra Cứu (Tracking Domain)</label>
+          <input type="text" id="tracking_domain" placeholder="VD: cskh-nu.vercel.app" class="form-input font-monospace">
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Đường Dẫn Logo Công Ty (URL)</label>
+          <input type="text" id="logo_url" placeholder="https://..." class="form-input font-monospace">
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Trang Web Chính 1</label>
+          <input type="text" id="website_main" placeholder="https://www.mayindaithanh.com" class="form-input font-monospace">
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Trang Web Chính 2</label>
+          <input type="text" id="website_sub" placeholder="https://www.mayinsaigon.com" class="form-input font-monospace">
+        </div>
+        <div class="md:col-span-2">
+          <label class="block text-xs font-bold uppercase text-slate-300 mb-1.5">Link Thư Viện Hướng Dẫn Kỹ Thuật</label>
+          <input type="text" id="guide_url" placeholder="https://printer-guide.onrender.com" class="form-input font-monospace">
+        </div>
       </div>
-      <button class="btn-default text-xs py-2 px-3 flex items-center gap-1.5" onclick="openModal()">
-        <i class="fa-solid fa-plus"></i> Thêm Quy Tắc
-      </button>
     </div>
-    
-    <div class="table-container">
-      <table>
-        <thead>
-          <tr>
-            <th>Giai đoạn gốc (Base Stage)</th>
-            <th>Trạng thái nội bộ tương ứng</th>
-            <th>Mô tả</th>
-            <th class="text-right">Thao tác</th>
-          </tr>
-        </thead>
-        <tbody id="mappingTableBody">
-          <tr>
-            <td colspan="4" class="text-center py-6 text-slate-400 text-xs">
-              <i class="fa-solid fa-spinner animate-spin mr-2"></i> Đang tải dữ liệu ánh xạ...
-            </td>
-          </tr>
-        </tbody>
-      </table>
+
+    <div class="section-card mb-0">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4 pb-3 border-b border-[var(--border-color)]">
+        <div>
+          <h2 class="section-title mb-0 border-0 p-0">
+            <i class="fa-solid fa-file-contract text-amber-400"></i> Quản Lý Điều Khoản Bảo Hành
+          </h2>
+          <p class="hint-text mt-1">Nội dung các gạch đầu dòng hiển thị ở trang tra cứu bảo hành công khai</p>
+        </div>
+        <button class="btn-default text-xs py-2 px-3 flex items-center gap-1.5" onclick="openTermModal()">
+          <i class="fa-solid fa-plus"></i> Thêm Điều Khoản
+        </button>
+      </div>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th style="width: 140px;">Phân loại</th>
+              <th>Nội dung điều khoản</th>
+              <th style="width: 90px;" class="text-center">Thứ tự</th>
+              <th style="width: 100px;" class="text-center">Trạng thái</th>
+              <th style="width: 100px;" class="text-right">Thao tác</th>
+            </tr>
+          </thead>
+          <tbody id="termsTableBody">
+            <tr><td colspan="5" class="text-center py-6 text-slate-400 text-xs"><i class="fa-solid fa-spinner animate-spin mr-2"></i> Đang tải danh sách điều khoản...</td></tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   </div>
-</div>
+
+  <!-- TAB 4: ÁNH XẠ TRẠNG THÁI BASE STAGE -->
+  <div id="panel-mappings" class="tab-panel">
+    <div class="section-card mb-0">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4 pb-3 border-b border-[var(--border-color)]">
+        <div>
+          <h2 class="section-title mb-0 border-0 p-0">
+            <i class="fa-solid fa-route text-emerald-400"></i> Ánh Xạ Trạng Thái Giai Đoạn
+          </h2>
+          <p class="hint-text mt-1">Chuyển đổi tên giai đoạn (Base Stage) sang trạng thái chuẩn của Center Hub</p>
+        </div>
+        <button class="btn-default text-xs py-2 px-3 flex items-center gap-1.5" onclick="openModal()">
+          <i class="fa-solid fa-plus"></i> Thêm Quy Tắc
+        </button>
+      </div>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Giai đoạn gốc (Base Stage)</th>
+              <th>Trạng thái nội bộ tương ứng</th>
+              <th>Mô tả</th>
+              <th class="text-right">Thao tác</th>
+            </tr>
+          </thead>
+          <tbody id="mappingTableBody">
+            <tr><td colspan="4" class="text-center py-6 text-slate-400 text-xs"><i class="fa-solid fa-spinner animate-spin mr-2"></i> Đang tải dữ liệu ánh xạ...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Thanh Lưu Cấu Hình Chung (Hiển thị trên Tab 1, 2, 3) -->
+  <div id="configSaveBar" class="section-card py-3.5 px-5 flex flex-col sm:flex-row justify-between items-center gap-3">
+    <span class="text-xs text-[var(--text-muted)]">
+      <i class="fa-solid fa-circle-info text-sky-400 mr-1"></i> Lưu đồng bộ toàn bộ thông số cấu hình ở cả 3 tab đầu.
+    </span>
+    <button id="btnSaveConfig" class="btn-default py-2.5 px-6 text-xs font-bold flex items-center gap-2 w-full sm:w-auto justify-center" onclick="saveAllConfigs()">
+      <i class="fa-solid fa-floppy-disk"></i> <span>Lưu Tất Cả Cấu Hình</span>
+    </button>
+  </div>
 
 <!-- Modal Thêm/Sửa Quy Tắc Ánh Xạ Trạng Thái -->
 <div id="mappingModal" class="modal-container" onclick="closeModalOnOverlay(event)">
@@ -610,18 +715,28 @@ const API_BASE = '/api/settings';
 
 // Từ điển định nghĩa đầy đủ tất cả các trường cấu hình hệ thống & công khai
 const CONFIG_FIELDS = [
-  // --- Base.vn Workflow & API Tokens ---
+  // --- Base.vn Workflow IDs ---
   { id: 'workflow_repair_id', key: 'workflow_repair_id', desc: 'ID quy trình Sửa chữa trên Base.vn' },
   { id: 'workflow_storage_id', key: 'workflow_storage_id', desc: 'ID quy trình Lưu kho trên Base.vn' },
   { id: 'workflow_delivery_id', key: 'workflow_delivery_id', desc: 'ID quy trình Giao nhận trên Base.vn' },
   { id: 'workflow_install_id', key: 'workflow_install_id', desc: 'ID quy trình Kỹ thuật lắp đặt trên Base.vn' },
+  { id: 'base_cleaning_workflow_id', key: 'base_cleaning_workflow_id', desc: 'ID quy trình DỌN MÁY Version 2 trên Base.vn' },
+
+  // --- Base.vn API Access Tokens & Cleaning Config ---
   { id: 'base_repair_token', key: 'base_repair_token', desc: 'API Key / Token cho ứng dụng Sửa chữa (Repair)' },
+  { id: 'base_storage_token', key: 'base_storage_token', desc: 'API Key / Token riêng cho Lưu kho (Storage)' },
+  { id: 'base_delivery_token', key: 'base_delivery_token', desc: 'API Key / Token riêng cho Giao nhận (Delivery)' },
+  { id: 'base_install_token', key: 'base_install_token', desc: 'API Key / Token riêng cho Kỹ thuật lắp đặt (Install)' },
   { id: 'base_warranty_token', key: 'base_warranty_token', desc: 'API Key / Token cho ứng dụng Bảo hành (Warranty)' },
   { id: 'base_recept_token', key: 'base_recept_token', desc: 'API Key / Token cho ứng dụng Nhận - Trả (Recept&Return)' },
   { id: 'base_table_token', key: 'base_table_token', desc: 'API Key / Token cho Base Table' },
+  { id: 'base_cleaning_webhook_create_url', key: 'base_cleaning_webhook_create_url', desc: 'URL/Token API tạo nhiệm vụ mới trên Base Workflow DỌN MÁY (19844)' },
+  { id: 'base_cleaning_creator_username', key: 'base_cleaning_creator_username', desc: 'Username Base của người tạo nhiệm vụ qua API (creator_username)' },
+  { id: 'base_cleaning_username', key: 'base_cleaning_username', desc: 'Username Base của người thực thi nhiệm vụ qua API (username)' },
+
+  // --- Bảo mật Webhook, SMS & Cache ---
   { id: 'base_shared_secret', key: 'base_shared_secret', desc: 'Secret Token xác thực Webhook từ Base.vn' },
-  
-  // --- Thông số SMS & Cache ---
+  { id: 'base_cleaning_shared_secret', key: 'base_cleaning_shared_secret', desc: 'Shared URL secret xác thực webhook riêng cho Dọn máy' },
   { id: 'sms_hotline', key: 'sms_hotline', desc: 'Số điện thoại hotline hiển thị trong SMS' },
   { id: 'tracking_domain', key: 'tracking_domain', desc: 'Tên miền trang tra cứu tiến độ đơn hàng' },
   { id: 'cache_ttl_seconds', key: 'cache_ttl_seconds', desc: 'Thời gian cache cấu hình hệ thống (giây)' },
@@ -638,11 +753,11 @@ const CONFIG_FIELDS = [
   { id: 'guide_url', key: 'guide_url', desc: 'Đường dẫn thư viện hướng dẫn kỹ thuật' }
 ];
 
-// Lưu trữ dữ liệu tải ban đầu để kiểm tra & biến tạm cho Terms
 let loadedInitialConfigs = {};
 let loadedTermsMap = {};
 
 document.addEventListener('DOMContentLoaded', () => {
+  switchSettingsTab(localStorage.getItem('center_settings_tab') || 'workflows');
   loadConfigs();
   loadWarrantyTerms();
   loadMappings();
@@ -654,6 +769,70 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 });
+
+function switchSettingsTab(tabName) {
+  const validTabs = ['workflows', 'tokens', 'company', 'mappings'];
+  const target = validTabs.includes(tabName) ? tabName : 'workflows';
+
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.tab === target);
+  });
+  document.querySelectorAll('.tab-panel').forEach(panel => {
+    panel.classList.toggle('active', panel.id === `panel-${target}`);
+  });
+
+  const saveBar = document.getElementById('configSaveBar');
+  if (saveBar) {
+    saveBar.style.display = target === 'mappings' ? 'none' : 'flex';
+  }
+  try { localStorage.setItem('center_settings_tab', target); } catch (_) {}
+}
+
+function renderWebhookUrls() {
+  const box = document.getElementById('webhookUrlList');
+  if (!box) return;
+  const origin = window.location.origin;
+  const sharedSecret = (document.getElementById('base_shared_secret')?.value || '').trim();
+  const cleaningSecret = (document.getElementById('base_cleaning_shared_secret')?.value || '').trim();
+
+  const rows = [
+    { label: '1. Sửa chữa', inputId: 'workflow_repair_id', fallback: '18190', sec: sharedSecret },
+    { label: '2. Lưu kho', inputId: 'workflow_storage_id', fallback: '18720', sec: sharedSecret },
+    { label: '3. Giao nhận', inputId: 'workflow_delivery_id', fallback: '18249', sec: sharedSecret },
+    { label: '4. Lắp đặt', inputId: 'workflow_install_id', fallback: '18191', sec: sharedSecret },
+    { label: '5. Dọn máy (KTDM)', inputId: 'base_cleaning_workflow_id', fallback: '19844', sec: cleaningSecret || sharedSecret },
+  ];
+
+  box.innerHTML = rows.map(r => {
+    const wfVal = (document.getElementById(r.inputId)?.value || r.fallback).trim();
+    const secParam = r.sec && !r.sec.includes('***') ? `&secret=${encodeURIComponent(r.sec)}` : '';
+    const fullUrl = `${origin}/api/webhook/base?workflow_id=${encodeURIComponent(wfVal)}${secParam}`;
+    const displayUrl = secParam
+      ? `${origin}/api/webhook/base?workflow_id=${encodeURIComponent(wfVal)}&secret=••••••`
+      : fullUrl;
+    return `
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2 rounded-lg border border-[var(--border-color)] bg-slate-900/30 text-xs">
+        <span class="font-bold text-slate-300 min-w-[135px]">${r.label}:</span>
+        <code class="font-monospace text-sky-300 break-all flex-1">${escapeHtml(displayUrl)}</code>
+        <button type="button" data-url="${escapeHtml(fullUrl)}" data-label="${escapeHtml(r.label)}" onclick="copyWebhookBtn(this)" class="btn-secondary py-1 px-2.5 text-[11px] shrink-0">
+          <i class="fa-regular fa-copy mr-1"></i> Copy URL
+        </button>
+      </div>
+    `;
+  }).join('');
+}
+
+async function copyWebhookBtn(btn) {
+  const url = btn?.dataset?.url || '';
+  const label = btn?.dataset?.label || '';
+  if (!url) return;
+  try {
+    await navigator.clipboard.writeText(url);
+    showMessage(`Đã copy URL Webhook ${label}!`, 'success');
+  } catch (_) {
+    showMessage('Không thể copy tự động, vui lòng kiểm tra quyền clipboard.', 'error');
+  }
+}
 
 function escapeHtml(str) {
   if (!str) return '';
@@ -683,7 +862,6 @@ function showMessage(msg, type = 'success') {
   const toast = document.getElementById('toastFloating');
   const icon = document.getElementById('toastIcon');
   const text = document.getElementById('toastText');
-  
   if (!toast) return;
   if (toastTimer) clearTimeout(toastTimer);
 
@@ -711,16 +889,16 @@ async function loadConfigs() {
       return;
     }
     if (!res.ok) throw new Error('Không thể tải cấu hình chi tiết');
-    
+
     const dataList = await res.json();
     const configMap = {};
     if (Array.isArray(dataList)) {
       dataList.forEach(item => { configMap[item.key] = item.value; });
     }
-    
     populateFields(configMap);
   } catch (e) {
     console.warn('Cảnh báo tải cấu hình:', e);
+    renderWebhookUrls();
   }
 }
 
@@ -729,9 +907,10 @@ function populateFields(configMap) {
   CONFIG_FIELDS.forEach(field => {
     const inputEl = document.getElementById(field.id);
     if (inputEl && configMap[field.key] !== undefined) {
-      inputEl.value = configMap[field.key];
+      inputEl.value = configMap[field.key] ?? '';
     }
   });
+  renderWebhookUrls();
 }
 
 async function initDefaultSettings() {
@@ -753,19 +932,21 @@ async function saveAllConfigs() {
 
   CONFIG_FIELDS.forEach(field => {
     const el = document.getElementById(field.id);
-    if (el) {
-      const val = el.value.trim();
-      // Bỏ qua nếu là token bị che mờ và không sửa đổi
-      if (val.includes('***') && val === loadedInitialConfigs[field.key]) {
-        return;
-      }
-      if (val !== '') {
-        settingsToUpdate.push({
-          key: field.key,
-          value: val,
-          description: field.desc
-        });
-      }
+    if (!el) return;
+    const val = el.value.trim();
+    const prevVal = loadedInitialConfigs[field.key];
+
+    if (val.includes('***') && val === prevVal) {
+      return;
+    }
+    const isNewNonEmpty = prevVal === undefined && val !== '';
+    const isChanged = prevVal !== undefined && val !== String(prevVal ?? '');
+    if (isNewNonEmpty || isChanged) {
+      settingsToUpdate.push({
+        key: field.key,
+        value: val,
+        description: field.desc
+      });
     }
   });
 

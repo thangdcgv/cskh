@@ -301,7 +301,7 @@ const resolveInitialWorkflow = () => {
 
   if (isInstallStaff) return 'installation';
 
-  if (deptNorm.includes('ktdm') || deptNorm.includes('don may')) return 'cleaning';
+  if (deptNorm.includes('ktdm') || deptNorm.includes('don may') || roleNorm.includes('ktdm')) return 'cleaning';
 
   if (!isAdminOrManager && window.CAN_INSTALL_WARRANTY) {
     return 'installation';
@@ -412,7 +412,7 @@ const CLEANING_COLUMNS = [
   {
     id: 'ready_to_sell',
     title: '2. Máy có thể bán',
-    hint: 'Tồn sẵn sàng xuất',
+    hint: 'Tồn sẵn sàng bán',
     colorClass: 'border-t-4 border-sky-500',
     headerBg: 'bg-[#081524]',
     textColor: 'text-sky-400',
@@ -510,7 +510,6 @@ function TagPicker({ presets, value, onChange, placeholder, activeClass }) {
               addDraft();
             }
           }}
-          onBlur={addDraft}
           className="flex-1 min-w-0 h-8 px-2.5 bg-slate-900 border border-slate-700 rounded-lg text-white text-xs outline-none focus:border-sky-500"
         />
         <button
@@ -526,13 +525,15 @@ function TagPicker({ presets, value, onChange, placeholder, activeClass }) {
 }
 
 // Form chuẩn hóa kỹ thuật
+// Form chuẩn hóa kỹ thuật
 function StandardizeModal({ machine, options, onClose, onSaved, showToast }) {
-  const isPending = machine.kanban_stage === 'cleaned';
+  const isPending = (machine.kanban_stage || 'cleaned') === 'cleaned';
   const [form, setForm] = useState({
     model_name: machine.model_name || '',
     serial_number: machine.serial_number || '',
     actual_counter: machine.actual_counter ?? '',
     machine_grade: machine.machine_grade || [],
+    part_status_summary: machine.part_status_summary || '',
     tech_note: machine.tech_note || '',
   });
   const [saving, setSaving] = useState(false);
@@ -544,23 +545,21 @@ function StandardizeModal({ machine, options, onClose, onSaved, showToast }) {
   };
 
   const save = async (confirmReady) => {
-    if (!form.model_name.trim()) return showToast('⚠️ Vui lòng nhập Model máy!', 'error');
-    if (
-      confirmReady &&
-      !form.serial_number.trim() &&
-      !window.confirm(
-        'Thẻ chưa có số serial nên hệ thống sẽ KHÔNG tự chuyển sang "Máy đã bán" khi KTLĐ / Bảo hành tạo phiếu.\n\nVẫn xác nhận chuẩn hóa?'
-      )
-    ) {
-      return;
+    if (!form.model_name.trim()) {
+      return showToast('⚠️ Vui lòng nhập Model máy chuẩn!', 'error');
     }
+    if (confirmReady && !form.serial_number.trim()) {
+      return showToast('⚠️ Vui lòng nhập Số Serial trước khi đẩy sang Sẵn sàng bán!', 'error');
+    }
+
     setSaving(true);
     try {
       const data = await cleaningRequest(`/${machine.id}/standardize`, 'PATCH', {
-        model_name: form.model_name,
+        model_name: form.model_name.trim(),
         serial_number: form.serial_number.trim() || null,
         actual_counter: form.actual_counter === '' ? null : Number(form.actual_counter),
         machine_grade: form.machine_grade,
+        part_status_summary: form.part_status_summary.trim() || null,
         tech_note: form.tech_note.trim() || null,
         confirm_ready: confirmReady,
       });
@@ -581,7 +580,7 @@ function StandardizeModal({ machine, options, onClose, onSaved, showToast }) {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          save(isPending);
+          save(true);
         }}
         className="w-full max-w-lg max-h-[92vh] flex flex-col bg-[#0e1424] border border-slate-700 rounded-xl shadow-2xl text-xs overflow-hidden"
       >
@@ -596,12 +595,6 @@ function StandardizeModal({ machine, options, onClose, onSaved, showToast }) {
         </div>
 
         <div className="p-4 space-y-3 overflow-y-auto">
-          {machine.part_status_summary && (
-            <div className="rounded-lg border border-slate-700 bg-black/20 px-2.5 py-2 text-slate-300 whitespace-pre-line">
-              <span className="text-slate-500">Tình trạng linh kiện từ Base: </span>
-              {machine.part_status_summary}
-            </div>
-          )}
           <label className="block">
             <span className="block text-slate-300 font-semibold mb-1">Model chuẩn *</span>
             <input
@@ -616,11 +609,15 @@ function StandardizeModal({ machine, options, onClose, onSaved, showToast }) {
               {options.printers.map((p) => <option key={p.id || p.name} value={p.name} />)}
             </datalist>
           </label>
+
           <div className="grid grid-cols-2 gap-2">
             <label className="block">
-              <span className="block text-slate-300 font-semibold mb-1">Số serial</span>
+              <span className="block text-slate-300 font-semibold mb-1">
+                Số serial {isPending ? '*' : ''}
+              </span>
               <input
                 maxLength={120}
+                placeholder="Bắt buộc để đẩy bán"
                 value={form.serial_number}
                 onChange={(e) => set('serial_number', e.target.value.toUpperCase())}
                 className={`${inputClass} font-mono`}
@@ -638,6 +635,7 @@ function StandardizeModal({ machine, options, onClose, onSaved, showToast }) {
               />
             </label>
           </div>
+
           <div>
             <span className="block text-slate-300 font-semibold mb-1">Phân loại cấu hình</span>
             <TagPicker
@@ -648,6 +646,19 @@ function StandardizeModal({ machine, options, onClose, onSaved, showToast }) {
               activeClass="bg-amber-500/20 border-amber-500 text-amber-200"
             />
           </div>
+
+          <label className="block">
+            <span className="block text-slate-300 font-semibold mb-1">Tình trạng linh kiện (đồng bộ từ Base)</span>
+            <textarea
+              rows={2}
+              maxLength={2000}
+              placeholder="Tình trạng đầu phun, cơ, nguồn, khay..."
+              value={form.part_status_summary}
+              onChange={(e) => set('part_status_summary', e.target.value)}
+              className="w-full p-2 bg-slate-900 border border-slate-700 rounded-lg text-white outline-none focus:border-sky-500"
+            />
+          </label>
+
           <div>
             <span className="block text-slate-300 font-semibold mb-1">Ghi chú kỹ thuật / ngoại hình</span>
             <div className="flex flex-wrap gap-1.5 mb-1.5">
@@ -673,22 +684,29 @@ function StandardizeModal({ machine, options, onClose, onSaved, showToast }) {
         </div>
 
         <div className="px-4 py-3 bg-slate-900/90 border-t border-slate-700 flex flex-wrap justify-end gap-2 shrink-0">
-          <button type="button" onClick={onClose} className="px-3.5 h-8 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onClose}
+            className="px-3.5 h-8 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold disabled:opacity-50"
+          >
             Đóng
           </button>
-          {isPending && (
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => save(false)}
-              className="px-3.5 h-8 rounded-lg border border-slate-600 text-slate-200 hover:bg-slate-800 font-bold disabled:opacity-50"
-            >
-              Lưu nháp
-            </button>
-          )}
-          <button type="submit" disabled={saving} className="px-4 h-8 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold disabled:opacity-50">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => save(false)}
+            className="px-3.5 h-8 rounded-lg border border-slate-600 text-slate-200 hover:bg-slate-800 font-bold disabled:opacity-50"
+          >
+            {isPending ? 'Lưu nháp' : 'Trả về Cột 1'}
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="px-4 h-8 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold disabled:opacity-50"
+          >
             <i className={`fa-solid ${saving ? 'fa-spinner animate-spin' : 'fa-check'} mr-1.5`}></i>
-            {isPending ? 'Xác nhận chuẩn hóa' : 'Lưu thay đổi'}
+            {isPending ? 'Xác nhận & Đẩy bán' : 'Lưu thay đổi'}
           </button>
         </div>
       </form>
@@ -754,6 +772,8 @@ function CleaningBoard({ searchQuery, showToast }) {
   const [options, setOptions] = useState({ printers: [], machine_grade_presets: [], sale_tag_presets: [] });
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [syncLimit, setSyncLimit] = useState(20);
+  const [copiedSerialId, setCopiedSerialId] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [gradeFilter, setGradeFilter] = useState('');
   const [saleTagFilter, setSaleTagFilter] = useState('');
@@ -884,16 +904,37 @@ function CleaningBoard({ searchQuery, showToast }) {
   const handleSync = async () => {
     setSyncing(true);
     try {
-      const data = await cleaningRequest('/sync-base', 'POST');
+      const data = await cleaningRequest(`/sync-base?limit=${syncLimit}`, 'POST');
       showToast(`✅ ${data.message || `Đồng bộ xong: ${data.synced_count || 0} máy.`}`);
-      reload();
+      loadItems();
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
       setSyncing(false);
     }
   };
-
+  const handleCopySerial = async (e, machine) => {
+    e.stopPropagation();
+    const sn = String(machine?.serial_number || '').trim();
+    if (!sn) return;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(sn);
+      } else {
+        const tmp = document.createElement('input');
+        tmp.value = sn;
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand('copy');
+        document.body.removeChild(tmp);
+      }
+      setCopiedSerialId(machine.id);
+      showToast(`📋 Đã copy Serial: ${sn}`);
+      setTimeout(() => setCopiedSerialId((prev) => (prev === machine.id ? null : prev)), 1500);
+    } catch {
+      showToast('⚠️ Không thể copy tự động.', 'error');
+    }
+  };
   const selectClass =
     'h-8 px-2 max-w-[190px] bg-[#0f1424] border border-slate-700 rounded-lg text-xs text-slate-200 font-semibold outline-none focus:border-sky-500';
   const btn = 'h-8 rounded text-[11px] font-bold transition-all flex items-center justify-center gap-1';
@@ -936,17 +977,36 @@ function CleaningBoard({ searchQuery, showToast }) {
           )}
         </div>
 
-        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px]">
-          <span>
+        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px]">
+          <span className="inline-flex items-center gap-1">
             <span className="text-gray-400">S/N: </span>
             <span className={`font-mono font-bold ${m.serial_number ? 'text-emerald-300' : 'text-rose-400'}`}>
               {m.serial_number || 'Chưa nhập'}
             </span>
+            {m.serial_number && (
+              <button
+                type="button"
+                onClick={(e) => handleCopySerial(e, m)}
+                title="Copy số serial"
+                className={`px-1.5 py-0.2 rounded border text-[10px] transition ${
+                  copiedSerialId === m.id
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                    : 'bg-slate-800 text-slate-300 border-slate-600 hover:bg-slate-700'
+                }`}
+              >
+                <i className={`fa-solid ${copiedSerialId === m.id ? 'fa-check' : 'fa-copy'}`}></i>
+              </button>
+            )}
           </span>
           {m.actual_counter !== null && m.actual_counter !== undefined && (
             <span>
               <span className="text-gray-400">Counter: </span>
               <span className="font-mono text-slate-200">{Number(m.actual_counter).toLocaleString('vi-VN')}</span>
+            </span>
+          )}
+          {m.updated_at && (
+            <span className="ml-auto text-[10px] text-slate-500 font-mono">
+              {formatDateTimeShort(m.updated_at)}
             </span>
           )}
         </div>
@@ -1060,14 +1120,32 @@ function CleaningBoard({ searchQuery, showToast }) {
           <option value="">Mọi nhãn bán hàng</option>
           {options.sale_tag_presets.map((t) => <option key={t} value={t}>{t}</option>)}
         </select>
-        <div className="ml-auto flex gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           <button type="button" onClick={reload} className="h-8 px-3 rounded-lg bg-[#0f1424] border border-slate-700 text-slate-300 hover:text-white text-xs font-bold">
             <i className={`fa-solid fa-rotate ${loading ? 'animate-spin' : ''}`}></i> Làm mới
           </button>
           {perms.can_edit && (
-            <button type="button" disabled={syncing} onClick={handleSync} className="h-8 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold disabled:opacity-50">
-              <i className={`fa-solid ${syncing ? 'fa-spinner animate-spin' : 'fa-cloud-arrow-down'}`}></i> Đồng bộ từ Base
-            </button>
+            <div className="flex items-center">
+              <select
+                aria-label="Số phiếu đồng bộ từ Base"
+                value={syncLimit}
+                disabled={syncing}
+                onChange={(e) => setSyncLimit(Number(e.target.value))}
+                className="h-8 px-2 bg-[#0f1424] border border-r-0 border-slate-700 rounded-l-lg text-xs text-slate-200 font-semibold outline-none focus:border-sky-500 disabled:opacity-50"
+              >
+                <option value={10}>10 phiếu gần nhất</option>
+                <option value={20}>20 phiếu gần nhất</option>
+                <option value={50}>50 phiếu gần nhất</option>
+              </select>
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={handleSync}
+                className="h-8 px-3 rounded-r-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold disabled:opacity-50"
+              >
+                <i className={`fa-solid ${syncing ? 'fa-spinner animate-spin' : 'fa-cloud-arrow-down'}`}></i> Đồng bộ từ Base
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -1878,7 +1956,11 @@ function ReceptionApp() {
   }, [searchQuery, activeWorkflow, staffFilter, staffRoleFilter, dateFrom, dateTo]);
 
   const handleSearchRef = useRef(handleSearch);
+  const searchQueryRef = useRef(searchQuery);
+  const activeWorkflowRef = useRef(activeWorkflow);
   useEffect(() => { handleSearchRef.current = handleSearch; }, [handleSearch]);
+  useEffect(() => { searchQueryRef.current = searchQuery; }, [searchQuery]);
+  useEffect(() => { activeWorkflowRef.current = activeWorkflow; }, [activeWorkflow]);
 
   useEffect(() => {
     const supabaseClient = getSupabaseClient();
@@ -1887,7 +1969,9 @@ function ReceptionApp() {
     const channel = supabaseClient
       .channel('reception-realtime')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'repairs' }, () => {
-        if (handleSearchRef.current) handleSearchRef.current(searchQuery, activeWorkflow);
+        if (handleSearchRef.current) {
+          handleSearchRef.current(searchQueryRef.current, activeWorkflowRef.current);
+        }
       })
       .on(
         'postgres_changes',
@@ -1927,7 +2011,7 @@ function ReceptionApp() {
       .subscribe();
 
     return () => { supabaseClient.removeChannel(channel); };
-  }, [searchQuery, activeWorkflow]);
+  }, []);
 
   const kanbanColumns = useMemo(() => {
     if (activeWorkflow === 'installation') {

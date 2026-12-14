@@ -25,7 +25,6 @@ from database import settings, supabase
 from templates_config import templates
 from routers import (
     auth,
-    cleaned_printers,
     reception,
     settings as settings_router,
     sync,
@@ -33,6 +32,7 @@ from routers import (
     inventory,
     webhook,
     inventory_admin,
+    refurbished_machines,
 )
 
 try:
@@ -177,11 +177,11 @@ app.include_router(tickets.router)
 app.include_router(sync.router)
 app.include_router(settings_router.router)
 app.include_router(public_router)
-app.include_router(cleaned_printers.router)
 app.include_router(inventory.router)
 app.include_router(inventory.api_router)
 app.include_router(inventory_admin.router)
 app.include_router(inventory_admin.page_router)
+app.include_router(refurbished_machines.router)
 
 if permissions_router and hasattr(permissions_router, "router"):
     app.include_router(permissions_router.router)

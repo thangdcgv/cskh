@@ -353,8 +353,6 @@ async def get_refurbished_options(user: dict = Depends(get_current_user)):
     data = await asyncio.to_thread(_fetch)
     return {"ok": True, **data}
 
-
-@router.get("")
 @router.get("")
 async def list_refurbished_machines(
     q: Optional[str] = Query(default=None),
@@ -459,6 +457,13 @@ async def list_refurbished_machines(
 
         filtered.append(row)
 
+    can_edit, can_delete = await asyncio.gather(
+        asyncio.to_thread(_can_edit_refurbished, user),
+        asyncio.to_thread(
+            lambda: _is_admin_user(user) or bool(can_access("reception_delete", user))
+        ),
+    )
+
     return {
         "ok": True,
         "items": filtered,
@@ -467,7 +472,7 @@ async def list_refurbished_machines(
             "can_view": True,
             "can_edit": bool(can_edit),
             "can_delete": bool(can_delete),
-        }
+        },
     }
 
 @router.post("/sync-base")
@@ -585,7 +590,7 @@ async def standardize_refurbished_machine(
 
     updated_row = await asyncio.to_thread(_update)
     await _broadcast_refurbished_event("standardized", valid_id)
-    _append_presets_to_cache([], clean_sale_tags)
+    _append_presets_to_cache(clean_grades, [])
     return {
         "ok": True,
         "message": "Đã xác nhận chuẩn hóa và chuyển sang Máy có thể bán."
@@ -633,7 +638,7 @@ async def update_refurbished_sales_info(
 
     updated_row = await asyncio.to_thread(_update)
     await _broadcast_refurbished_event("sales_info_updated", valid_id)
-    _append_presets_to_cache(clean_grades, [])
+    _append_presets_to_cache([], clean_sale_tags)
     return {
         "ok": True,
         "message": "Đã cập nhật trạng thái bán hàng cho Kinh doanh.",

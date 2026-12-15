@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
 
-
+from concurrent.futures import ThreadPoolExecutor
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status, File, Form, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -562,6 +562,21 @@ def _extract_latest_editor_from_log(edit_log: str) -> str:
     return ""
 
 
+def _sync_external_warranties_bg(sync_items: List[dict]) -> None:
+    """Đồng bộ ngầm liên kết warranty_record_id vào installation_orders sau khi đã trả response."""
+    for item in sync_items:
+        try:
+            _safe_table_update(
+                supabase_admin,
+                "installation_orders",
+                item["patch"],
+                "id",
+                item["id"],
+            )
+        except Exception as sync_err:
+            logger.warning(f"Không đồng bộ ngược warranty_record_id cho đơn {item.get('id')}: {sync_err}")
+
+
 @router.get("/installations")
 async def list_installation_orders(
     query_str: str = "",
@@ -569,12 +584,13 @@ async def list_installation_orders(
     staff_role: str = "all",
     date_from: str = "",
     date_to: str = "",
+    limit: int = Query(80, ge=1, le=200),
     current_user: dict = Depends(get_current_user),
 ):
     q = (query_str or "").strip()
 
     def _run():
-        req = supabase.table("installation_orders").select("*").order("created_at", desc=True).limit(200)
+        req = supabase.table("installation_orders").select("*").order("created_at", desc=True).limit(limit)
         if date_from and re.match(r"^\d{4}-\d{2}-\d{2}$", date_from.strip()):
             req = req.gte("created_at", f"{date_from.strip()}T00:00:00+07:00")
         if date_to and re.match(r"^\d{4}-\d{2}-\d{2}$", date_to.strip()):
@@ -585,91 +601,145 @@ async def list_installation_orders(
                 f"customer_name.ilike.%{safe_q}%,phone.ilike.%{safe_q}%,invoice_code.ilike.%{safe_q}%,"
                 f"serial_number.ilike.%{safe_q}%,model_hint.ilike.%{safe_q}%,assignee_name.ilike.%{safe_q}%"
             )
-        res = req.execute()
-        orders = res.data or []
+        orders = req.execute().data or []
+        if not orders:
+            return [], []
 
-        # Lấy đầy đủ thông tin phiếu BH theo ID, Serial (kể cả đơn chưa liên kết ID) và SĐT fallback
         w_select_cols = (
             "id, policy_id, customer_name, phone_number, purchase_date, "
             "category, condition, brand_name, model_name, ink_type, serial_number, "
             "initial_counter, current_counter, staff_name, edit_log, updated_by, created_at"
         )
 
-        w_ids = [str(o["warranty_record_id"]) for o in orders if o.get("warranty_record_id")]
-        all_sns = []
+        w_ids = list({str(o["warranty_record_id"]) for o in orders if o.get("warranty_record_id")})
+        all_sns_set = set()
         unlinked_phones = set()
+        hd_candidates = set()
+
         for o in orders:
             sns = [s.strip().upper() for s in str(o.get("serial_number") or "").split(",") if s.strip()]
             if sns:
-                all_sns.extend(sns)
+                all_sns_set.update(sns)
             elif not o.get("warranty_record_id"):
                 clean_p = _normalize_warranty_phone(o.get("phone"))
                 if clean_p and len(clean_p) >= 9:
                     unlinked_phones.add(clean_p)
 
-        w_by_id: Dict[str, dict] = {}
-        w_by_sn: Dict[str, dict] = {}
-        w_by_phone: Dict[str, List[dict]] = {}
+            raw_hd = re.sub(r"\s+", "", str(o.get("invoice_code") or "").strip().upper())
+            if raw_hd:
+                hd_candidates.add(raw_hd)
+                hd_candidates.add(raw_hd if raw_hd.startswith("HD") else f"HD{raw_hd}")
 
-        if w_ids:
-            w_res = (
+        def _fetch_w_by_ids():
+            if not w_ids:
+                return []
+            return (
                 supabase_admin.table("warranty_records")
                 .select(w_select_cols)
-                .in_("id", list(set(w_ids)))
+                .in_("id", w_ids)
                 .execute()
+                .data
+                or []
             )
-            for wr in (w_res.data or []):
-                w_by_id[str(wr["id"])] = wr
-                if wr.get("serial_number"):
-                    w_by_sn[str(wr["serial_number"]).upper()] = wr
 
-        if all_sns:
-            sn_res = (
+        def _fetch_w_by_sns():
+            if not all_sns_set:
+                return []
+            return (
                 supabase_admin.table("warranty_records")
                 .select(w_select_cols)
-                .in_("serial_number", list(set(all_sns)))
+                .in_("serial_number", list(all_sns_set))
                 .execute()
+                .data
+                or []
             )
-            for wr in (sn_res.data or []):
-                w_by_id[str(wr["id"])] = wr
-                if wr.get("serial_number"):
-                    w_by_sn[str(wr["serial_number"]).upper()] = wr
 
-        if unlinked_phones:
-            ph_res = (
+        def _fetch_w_by_phones():
+            if not unlinked_phones:
+                return []
+            return (
                 supabase_admin.table("warranty_records")
                 .select(w_select_cols)
                 .in_("phone_number", list(unlinked_phones))
                 .execute()
+                .data
+                or []
             )
-            for wr in (ph_res.data or []):
-                p_key = _normalize_warranty_phone(wr.get("phone_number"))
-                if p_key:
-                    w_by_phone.setdefault(p_key, []).append(wr)
+
+        def _fetch_cham_cong():
+            if not hd_candidates:
+                return []
+            try:
+                return (
+                    supabase_admin.table("cham_cong")
+                    .select("id, username, ten, so_hoa_don, thanh_tien, trang_thai, thoi_gian")
+                    .in_("so_hoa_don", list(hd_candidates))
+                    .execute()
+                    .data
+                    or []
+                )
+            except Exception as cc_err:
+                logger.warning(f"Không đọc được trạng thái cham_cong: {cc_err}")
+                return []
+
+        # Chạy song song 4 truy vấn phụ thay vì đợi nối tiếp nhau
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            fut_ids = pool.submit(_fetch_w_by_ids)
+            fut_sns = pool.submit(_fetch_w_by_sns)
+            fut_phones = pool.submit(_fetch_w_by_phones)
+            fut_cc = pool.submit(_fetch_cham_cong)
+
+            rows_by_id = fut_ids.result()
+            rows_by_sn = fut_sns.result()
+            rows_by_phone = fut_phones.result()
+            cc_rows = fut_cc.result()
+
+        w_by_id: Dict[str, dict] = {}
+        w_by_sn: Dict[str, dict] = {}
+        w_by_phone: Dict[str, List[dict]] = {}
+
+        for wr in rows_by_id + rows_by_sn:
+            w_by_id[str(wr["id"])] = wr
+            if wr.get("serial_number"):
+                w_by_sn[str(wr["serial_number"]).upper()] = wr
+
+        for wr in rows_by_phone:
+            p_key = _normalize_warranty_phone(wr.get("phone_number"))
+            if p_key:
+                w_by_phone.setdefault(p_key, []).append(wr)
+
+        cc_by_hd: Dict[str, dict] = {}
+        for row in cc_rows:
+            key_hd = str(row.get("so_hoa_don") or "").strip().upper()
+            if key_hd:
+                cc_by_hd[key_hd] = row
+
+        pending_syncs: List[dict] = []
 
         for o in orders:
             linked_w = []
+            seen_w_ids = set()
             had_link_before = bool(o.get("warranty_record_id"))
             wid = str(o.get("warranty_record_id") or "")
             if wid and wid in w_by_id:
                 linked_w.append(w_by_id[wid])
+                seen_w_ids.add(wid)
 
             order_sns = [s.strip().upper() for s in str(o.get("serial_number") or "").split(",") if s.strip()]
             for clean_sn in order_sns:
-                if clean_sn in w_by_sn:
-                    wr = w_by_sn[clean_sn]
-                    if all(str(x["id"]) != str(wr["id"]) for x in linked_w):
-                        linked_w.append(wr)
+                wr = w_by_sn.get(clean_sn)
+                if wr and str(wr["id"]) not in seen_w_ids:
+                    linked_w.append(wr)
+                    seen_w_ids.add(str(wr["id"]))
 
-            # Fallback đối chiếu theo SĐT + ngày lập đơn nếu đơn trên Base chưa nhập S/N
             if not linked_w and not order_sns:
                 p_key = _normalize_warranty_phone(o.get("phone"))
                 order_date_str = str(o.get("created_at") or "")[:10]
                 for wr in w_by_phone.get(p_key, []):
                     p_date = str(wr.get("purchase_date") or "")[:10]
-                    if not order_date_str or not p_date or p_date >= order_date_str:
-                        if all(str(x["id"]) != str(wr["id"]) for x in linked_w):
-                            linked_w.append(wr)
+                    if (not order_date_str or not p_date or p_date >= order_date_str) and str(wr["id"]) not in seen_w_ids:
+                        linked_w.append(wr)
+                        seen_w_ids.add(str(wr["id"]))
 
             linked_w.sort(key=lambda r: str(r.get("created_at") or ""))
             o["warranty_records"] = linked_w
@@ -694,7 +764,7 @@ async def list_installation_orders(
                 logs = [str(wr.get("edit_log") or "").strip() for wr in linked_w if wr.get("edit_log")]
                 o["warranty_edit_log"] = "\n".join(logs)
 
-                # Tự đồng bộ liên kết ngược vào installation_orders nếu phiếu được tạo từ nơi khác
+                # Gom danh sách đồng bộ ngược để chạy ngầm sau khi trả response
                 if is_external and o.get("id"):
                     merged_sns = ", ".join(
                         dict.fromkeys(
@@ -708,46 +778,15 @@ async def list_installation_orders(
                     )
                     if merged_sns:
                         o["serial_number"] = merged_sns
-                    try:
-                        _safe_table_update(
-                            supabase_admin,
-                            "installation_orders",
-                            {
-                                "warranty_record_id": first_w["id"],
-                                "warranty_created_by": o["warranty_created_by"] or None,
-                                "serial_number": merged_sns or o.get("serial_number"),
-                            },
-                            "id",
-                            o["id"],
-                        )
-                    except Exception as sync_err:
-                        logger.warning(f"Không đồng bộ ngược warranty_record_id cho đơn {o.get('id')}: {sync_err}")
+                    pending_syncs.append({
+                        "id": o["id"],
+                        "patch": {
+                            "warranty_record_id": first_w["id"],
+                            "warranty_created_by": o["warranty_created_by"] or None,
+                            "serial_number": merged_sns or o.get("serial_number"),
+                        },
+                    })
 
-        # Làm giàu trạng thái chấm công lắp đặt từ bảng cham_cong
-        hd_candidates = set()
-        for o in orders:
-            raw_hd = re.sub(r"\s+", "", str(o.get("invoice_code") or "").strip().upper())
-            if raw_hd:
-                hd_candidates.add(raw_hd)
-                hd_candidates.add(raw_hd if raw_hd.startswith("HD") else f"HD{raw_hd}")
-
-        cc_by_hd: Dict[str, dict] = {}
-        if hd_candidates:
-            try:
-                cc_res = (
-                    supabase_admin.table("cham_cong")
-                    .select("id, username, ten, so_hoa_don, thanh_tien, trang_thai, thoi_gian")
-                    .in_("so_hoa_don", list(hd_candidates))
-                    .execute()
-                )
-                for row in (cc_res.data or []):
-                    key_hd = str(row.get("so_hoa_don") or "").strip().upper()
-                    if key_hd:
-                        cc_by_hd[key_hd] = row
-            except Exception as cc_err:
-                logger.warning(f"Không đọc được trạng thái cham_cong: {cc_err}")
-
-        for o in orders:
             raw_hd = re.sub(r"\s+", "", str(o.get("invoice_code") or "").strip().upper())
             norm_hd = (raw_hd if raw_hd.startswith("HD") else f"HD{raw_hd}") if raw_hd else ""
             o["cham_cong_record"] = cc_by_hd.get(norm_hd) or cc_by_hd.get(raw_hd) or None
@@ -774,11 +813,14 @@ async def list_installation_orders(
                 if s_kw and not any(s_kw in v.lower() for v in vals):
                     continue
                 filtered_orders.append(o)
-            return filtered_orders
+            return filtered_orders, pending_syncs
 
-        return orders
+        return orders, pending_syncs
 
-    orders_data = await asyncio.to_thread(_run)
+    orders_data, pending_syncs = await asyncio.to_thread(_run)
+    if pending_syncs:
+        asyncio.create_task(asyncio.to_thread(_sync_external_warranties_bg, pending_syncs))
+
     return {"success": True, "data": orders_data}
 
 
@@ -980,27 +1022,39 @@ async def create_installation_warranties(
 
     staff_display = _get_actor_name(user) or "Kỹ thuật"
 
-    def _execute():
-        order_res = (
-            supabase_admin.table("installation_orders")
+    def _get_active_policies_map() -> Dict[str, dict]:
+        now = time.time()
+        cached = _warranty_options_cache.get("data")
+        if cached and now < _warranty_options_cache.get("expires_at", 0) and cached.get("policies"):
+            return {str(p["id"]): p for p in cached["policies"] if p.get("id")}
+        pol_res = (
+            supabase_admin.table("warranty_policy")
             .select("*")
-            .eq("id", order_id)
-            .limit(1)
+            .eq("is_active", True)
             .execute()
         )
-        if not order_res.data:
-            return {"error": (404, "Không tìm thấy đơn lắp đặt!")}
-        order = order_res.data[0]
+        return {str(p["id"]): p for p in (pol_res.data or []) if p.get("id")}
 
-        exist_sn_res = (
-            supabase_admin.table("warranty_records")
-            .select("*")
-            .in_("serial_number", input_sns)
-            .execute()
-        )
-        if exist_sn_res.data:
-            existing_rows = exist_sn_res.data
-            first_exist = existing_rows[0]
+    def _execute():
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_order = pool.submit(
+                lambda: supabase_admin.table("installation_orders").select("*").eq("id", order_id).limit(1).execute().data
+            )
+            f_exist = pool.submit(
+                lambda: supabase_admin.table("warranty_records").select("*").in_("serial_number", input_sns).execute().data
+            )
+            f_pol = pool.submit(_get_active_policies_map)
+
+            order_rows = f_order.result() or []
+            exist_rows = f_exist.result() or []
+            policy_map = f_pol.result()
+
+        if not order_rows:
+            return {"error": (404, "Không tìm thấy đơn lắp đặt!")}
+        order = order_rows[0]
+
+        if exist_rows:
+            first_exist = exist_rows[0]
             creator_name = first_exist.get("staff_name") or "KTV khác"
             _safe_table_update(
                 supabase_admin,
@@ -1008,14 +1062,14 @@ async def create_installation_warranties(
                 {
                     "warranty_record_id": first_exist["id"],
                     "warranty_created_by": creator_name,
-                    "serial_number": ", ".join(r["serial_number"] for r in existing_rows),
+                    "serial_number": ", ".join(r["serial_number"] for r in exist_rows),
                 },
                 "id",
                 order_id,
             )
             return {
                 "already_exists": True,
-                "records": existing_rows,
+                "records": exist_rows,
                 "created_by": creator_name,
                 "message": f"Serial đã được tạo phiếu BH trước đó bởi {creator_name}!",
             }
@@ -1557,32 +1611,43 @@ def _is_ghld_order(order: dict) -> bool:
     norm = re.sub(r"\s+", " ", norm).strip()
     return any(kw in norm for kw in INSTALLATION_KEYWORDS)
 
+_cham_cong_cfg_cache = {"data": None, "expires_at": 0.0}
 
-def _get_cham_cong_config() -> dict:
+def _get_cham_cong_config(force_refresh: bool = False) -> dict:
+    now = time.time()
+    if (
+        not force_refresh
+        and _cham_cong_cfg_cache["data"] is not None
+        and now < _cham_cong_cfg_cache["expires_at"]
+    ):
+        return _cham_cong_cfg_cache["data"].copy()
+
     cfg = CHAM_CONG_DEFAULT_CFG.copy()
     try:
         res = supabase_admin.table("config_cham_cong").select("*").execute()
         data = res.data or []
-        if not data:
-            return cfg
-        first = data[0]
-        if "key_name" in first and "value_num" in first:
-            for item in data:
-                k, v = item.get("key_name"), item.get("value_num")
-                if k and v is not None:
-                    try:
-                        cfg[k] = float(v)
-                    except (ValueError, TypeError):
-                        cfg[k] = v
-        else:
-            for k, v in first.items():
-                if k != "id" and v is not None:
-                    try:
-                        cfg[k] = float(v)
-                    except (ValueError, TypeError):
-                        cfg[k] = v
+        if data:
+            first = data[0]
+            if "key_name" in first and "value_num" in first:
+                for item in data:
+                    k, v = item.get("key_name"), item.get("value_num")
+                    if k and v is not None:
+                        try:
+                            cfg[k] = float(v)
+                        except (ValueError, TypeError):
+                            cfg[k] = v
+            else:
+                for k, v in first.items():
+                    if k != "id" and v is not None:
+                        try:
+                            cfg[k] = float(v)
+                        except (ValueError, TypeError):
+                            cfg[k] = v
     except Exception as e:
         logger.warning(f"Dùng cấu hình chấm công mặc định: {e}")
+
+    _cham_cong_cfg_cache["data"] = cfg.copy()
+    _cham_cong_cfg_cache["expires_at"] = now + 300
     return cfg
 
 
@@ -1772,16 +1837,19 @@ async def create_installation_cham_cong(
             file_items.append((raw_bytes, f.filename))
 
     def _process_tx():
-        order_res = (
-            supabase_admin.table("installation_orders")
-            .select("*")
-            .eq("id", order_id)
-            .limit(1)
-            .execute()
-        )
-        if not order_res.data:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_order = pool.submit(
+                lambda: supabase_admin.table("installation_orders").select("*").eq("id", order_id).limit(1).execute().data
+            )
+            f_dup = pool.submit(
+                lambda: supabase_admin.table("cham_cong").select("id, ten, trang_thai").eq("so_hoa_don", final_hd).limit(1).execute().data
+            )
+            order_rows = f_order.result() or []
+            dup_rows = f_dup.result() or []
+
+        if not order_rows:
             return {"error": (404, "Không tìm thấy đơn lắp đặt!")}
-        order = order_res.data[0]
+        order = order_rows[0]
 
         if str(order.get("status") or "").strip().lower() != "completed":
             return {"error": (400, "Đơn lắp đặt chưa hoàn thành, chưa thể chấm công!")}
@@ -1789,23 +1857,22 @@ async def create_installation_cham_cong(
         if not _is_ghld_order(order) and not is_admin:
             return {"error": (400, "Đơn này không thuộc nhóm Giao hàng lắp đặt (GHLĐ)!")}
 
-        dup_res = (
-            supabase_admin.table("cham_cong")
-            .select("id, ten, trang_thai")
-            .eq("so_hoa_don", final_hd)
-            .limit(1)
-            .execute()
-        )
-        if dup_res.data:
-            ex = dup_res.data[0]
+        if dup_rows:
+            ex = dup_rows[0]
             return {"error": (400, f"Hóa đơn {final_hd} đã được chấm công bởi {ex.get('ten')} ({ex.get('trang_thai')})!")}
 
         uploaded_urls = []
-        for raw_bytes, fname in file_items:
-            url = _upload_cham_cong_image(raw_bytes, fname)
-            if not url:
-                return {"error": (500, f"Lỗi tải ảnh '{fname}' lên kho lưu trữ!")}
-            uploaded_urls.append(url)
+        if file_items:
+            with ThreadPoolExecutor(max_workers=min(4, len(file_items))) as upload_pool:
+                upload_futures = [
+                    upload_pool.submit(_upload_cham_cong_image, raw_bytes, fname)
+                    for raw_bytes, fname in file_items
+                ]
+                for (raw_bytes, fname), fut in zip(file_items, upload_futures):
+                    url = fut.result()
+                    if not url:
+                        return {"error": (500, f"Lỗi tải ảnh '{fname}' lên kho lưu trữ!")}
+                    uploaded_urls.append(url)
 
         final_image_urls = list(dict.fromkeys([*parsed_selected_urls, *uploaded_urls]))
 

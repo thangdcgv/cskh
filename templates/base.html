@@ -848,13 +848,23 @@ html:is(.light-theme, .warm-theme) .text-rose-100 { color: #9f1239 !important; }
     <span>Quy Trình</span>
   </a>
 
-  <!-- Hàng Chờ Bốc Số -->
-  <a href="/admin/queue" class="nav-item {% if '/admin/queue' in current_path or '/queue' in current_path %}active{% endif %}">
+  <!-- Quản Lý Key -->
+  {% if can_access('quan_ly_key', user) %}
+  <a href="https://trungtamquantri.onrender.com/admin/quan-ly-key" class="nav-item {% if '/admin/quan-ly-key' in current_path %}active{% endif %}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v2z"></path>
-      <path d="M13 5v14" stroke-dasharray="2 2"></path>
+      <circle cx="7.5" cy="15.5" r="5.5"></circle>
+      <path d="m21 2-9.6 9.6"></path>
+      <path d="m15.5 7.5 3 3L22 7l-3-3"></path>
     </svg>
-    <span>Hàng chờ</span>
+    <span>Quản lý Key</span>
+  </a>
+  {% endif %}
+  <!-- Thư Viện Máy In -->
+  <a href="https://printer-guide.onrender.com/" target="_blank" rel="noopener noreferrer" class="nav-item">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path>
+    </svg>
+    <span>Thư viện máy in</span>
   </a>
 
   <!-- Nhập hàng (Phân quyền động qua RBAC) -->

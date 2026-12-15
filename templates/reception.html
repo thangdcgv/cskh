@@ -423,6 +423,7 @@
   window.SUPABASE_KEY = window.SUPABASE_ANON_KEY;
   window.SMS_HOTLINE = "{{ sms_hotline | default('0938580406', true) }}";
   window.TRACKING_DOMAIN = "{{ tracking_domain | default('https://cskh-nu.vercel.app', true) }}";
+  window.CAN_EDIT_RECEPTION = "{{ 'true' if (not user_perms or user_perms.get('can_edit', True)) else 'false' }}" === "true";
   window.CAN_DELETE_TICKET = "{{ 'true' if (user_perms and user_perms.get('can_delete')) else 'false' }}" === "true";
   window.CAN_INSTALL_WARRANTY_CREATE = "{{ 'true' if (user_perms and user_perms.get('can_install_warranty_create')) else 'false' }}" === "true";
   window.CAN_INSTALL_WARRANTY_EDIT = "{{ 'true' if (user_perms and user_perms.get('can_install_warranty_edit')) else 'false' }}" === "true";
@@ -1146,6 +1147,9 @@ function CleaningBoard({ searchQuery, showToast }) {
   }, [items, searchQuery, gradeFilter, saleTagFilter]);
 
   const changeStage = async (machine, target) => {
+    if (!perms.can_edit) {
+      return showToast('⛔ Bạn không có quyền thao tác trên quy trình Kỹ Thuật Dọn Máy!', 'error');
+    }
     try {
       const data = await cleaningRequest(`/${machine.id}/stage`, 'PATCH', { kanban_stage: target });
       const label = CLEANING_COLUMNS.find((c) => c.id === target)?.title.replace(/^\d\.\s*/, '');
@@ -1158,6 +1162,9 @@ function CleaningBoard({ searchQuery, showToast }) {
 
   // Quy tắc chuyển cột dùng chung cho kéo thả và nút bấm
   const requestMove = (machine, target) => {
+    if (!perms.can_edit) {
+      return showToast('⛔ Bạn không có quyền chuẩn hóa / chuyển trạng thái máy KTDM!', 'error');
+    }
     const from = stageOf(machine);
     if (from === target) return;
     const name = `${machine.model_name || 'máy'}${machine.serial_number ? ` (S/N ${machine.serial_number})` : ''}`;
@@ -1181,6 +1188,9 @@ function CleaningBoard({ searchQuery, showToast }) {
   };
 
   const handleDelete = async (machine) => {
+    if (!perms.can_delete) {
+      return showToast('⛔ Bạn không có quyền xóa thẻ máy KTDM!', 'error');
+    }
     if (!window.confirm(`Xóa vĩnh viễn thẻ ${machine.model_name}? Không thể hoàn tác.`)) return;
     try {
       const data = await cleaningRequest(`/${machine.id}`, 'DELETE');
@@ -1192,6 +1202,9 @@ function CleaningBoard({ searchQuery, showToast }) {
   };
 
   const handleSync = async () => {
+    if (!perms.can_edit) {
+      return showToast('⛔ Bạn không có quyền đồng bộ dữ liệu KTDM!', 'error');
+    }
     setSyncing(true);
     try {
       const data = await cleaningRequest(`/sync-base?limit=${syncLimit}`, 'POST');
@@ -1811,10 +1824,37 @@ function ReceptionApp() {
 	};
 
 	const userRole = String(currentUser.role || '').trim().toLowerCase();
+	const userRoleNorm = removeAccents(userRole);
 	const userDept = String(currentUser.department || '').trim().toUpperCase();
-	const isAdmin = ['admin', 'superadmin', 'owner'].includes(userRole);
+	const userDeptNorm = removeAccents(userDept).toLowerCase();
+
+	const isAdmin =
+	  ['admin', 'superadmin', 'owner'].includes(userRole) ||
+	  userRoleNorm.includes('giam doc') ||
+	  userRoleNorm.includes('quan ly');
+	const isAllDept = isAdmin || userDept === 'ALL' || userDeptNorm.includes('tat ca');
+	const canEditPage = window.CAN_EDIT_RECEPTION !== false;
+
+	// Phân quyền thao tác theo từng quy trình / phòng ban (phòng khác chỉ được xem)
+	const canManageRepair =
+	  isAllDept || (canEditPage && (['KTSC', 'CSKH'].includes(userDept) || userDeptNorm.includes('sua chua') || userDeptNorm.includes('cskh')));
+	const canManageStorage =
+	  isAllDept || (canEditPage && (['KTSC', 'CSKH'].includes(userDept) || userDeptNorm.includes('luu kho') || userDeptNorm === 'kho' || userDeptNorm.includes('sua chua') || userDeptNorm.includes('cskh')));
+	const canManageDelivery =
+	  isAllDept || (canEditPage && (['GN', 'CSKH'].includes(userDept) || userDeptNorm.includes('giao nhan') || userDeptNorm.includes('cskh')));
+	const canManageInstallation =
+	  isAllDept || (canEditPage && (userDept === 'KTLD' || userDeptNorm.includes('lap dat') || userRoleNorm.includes('ktld')));
+
+	const canManageProcess = (proc) => {
+	  const p = String(proc || 'repair').trim().toLowerCase();
+	  if (p === 'installation') return canManageInstallation;
+	  if (p === 'storage') return canManageStorage;
+	  if (p === 'delivery') return canManageDelivery;
+	  return canManageRepair;
+	};
+
 	const canInstallChamCong =
-	  Boolean(window.CAN_INSTALL_CHAM_CONG) || isAdmin || ['ALL', 'KTLD'].includes(userDept);
+	  Boolean(window.CAN_INSTALL_CHAM_CONG) || canManageInstallation;
 
 	const ccConfig = {
 	  price_may_lon: 80000,
@@ -1953,6 +1993,9 @@ function ReceptionApp() {
 	});
 
 	const openChamCongModal = (r) => {
+	  if (!canInstallChamCong) {
+		return showToast('⛔ Bạn không có quyền chấm công lắp đặt!', 'error');
+	  }
 	  if (String(r?.status || '').toLowerCase() !== 'completed') {
 		return showToast('⚠️ Chỉ được chấm công khi đơn lắp đặt đã hoàn thành!', 'error');
 	  }
@@ -2006,8 +2049,8 @@ function ReceptionApp() {
   const warrantyRecordsCacheRef = useRef(new Map());
 
   const openDeleteModal = (record) => {
-    if (!canDeleteTicket) {
-      return showToast("⚠️ Bạn không có quyền xóa phiếu này!", "error");
+    if (!canDeleteTicket || !canManageProcess(record?.current_process || activeWorkflow)) {
+      return showToast("⛔ Bạn không có quyền xóa phiếu thuộc quy trình của phòng khác!", "error");
     }
     setDeleteModalRecord(record);
   };
@@ -2042,6 +2085,9 @@ function ReceptionApp() {
   };
 
   const handleSmsClick = async (record) => {
+    if (!canManageProcess(record?.current_process || activeWorkflow)) {
+      return showToast("⛔ Bạn chỉ có quyền xem, không được gửi SMS ở quy trình của phòng khác!", "error");
+    }
     if (!record || !record.phone) {
       return showToast("⚠️ Phiếu này chưa có số điện thoại khách hàng!", "error");
     }
@@ -2539,6 +2585,9 @@ function ReceptionApp() {
 
   const handleDeleteConfirm = async () => {
     if (!deleteModalRecord) return;
+    if (!canDeleteTicket || !canManageProcess(deleteModalRecord.current_process || activeWorkflow)) {
+      return showToast("⛔ Bạn không có quyền xóa phiếu thuộc quy trình của phòng khác!", "error");
+    }
     setIsDeleting(true);
     try {
       const res = await fetch(`${API_BASE}/${deleteModalRecord.id}`, { method: 'DELETE' });
@@ -2594,6 +2643,9 @@ function ReceptionApp() {
   };
 
   const openEditModal = (record) => {
+    if (!canManageProcess(record?.current_process || activeWorkflow)) {
+      return showToast("⛔ Bạn không có quyền chỉnh sửa phiếu thuộc quy trình của phòng khác!", "error");
+    }
     setEditingRecord(record);
     setEditForm({
       customer_name: record.customer_name || '',
@@ -2606,6 +2658,9 @@ function ReceptionApp() {
 
   const handleEditSubmit = async (e) => {
     e.preventDefault();
+    if (!canManageProcess(editingRecord?.current_process || activeWorkflow)) {
+      return showToast("⛔ Bạn không có quyền chỉnh sửa phiếu thuộc quy trình của phòng khác!", "error");
+    }
     setIsSaving(true);
     try {
       const res = await fetch(`${API_BASE}/${editingRecord.id}`, {
@@ -2632,6 +2687,9 @@ function ReceptionApp() {
   const [isSavingInstall, setIsSavingInstall] = useState(false);
 
   const openInstallEditModal = (record) => {
+    if (!canManageInstallation) {
+      return showToast("⛔ Bạn không thuộc bộ phận Kỹ Thuật Lắp Đặt nên không được phép chuẩn hóa đơn này!", "error");
+    }
     setInstallEditRecord(record);
     setInstallEditForm({
       customer_name: record.customer_name || '',
@@ -2646,6 +2704,9 @@ function ReceptionApp() {
   const handleInstallEditSubmit = async (e) => {
     e.preventDefault();
     if (!installEditRecord) return;
+    if (!canManageInstallation) {
+      return showToast("⛔ Bạn không có quyền chuẩn hóa đơn thuộc Kỹ Thuật Lắp Đặt!", "error");
+    }
     setIsSavingInstall(true);
     try {
       const res = await fetch(`${API_BASE}/installations/${installEditRecord.id}`, {
@@ -2686,8 +2747,8 @@ function ReceptionApp() {
   };
 
   const openInstallDeleteModal = (record) => {
-    if (!canDeleteTicket) {
-      return showToast("⚠️ Bạn không có quyền xóa đơn này!", "error");
+    if (!canManageInstallation || !canDeleteTicket) {
+      return showToast("⛔ Bạn không có quyền xóa đơn thuộc Kỹ Thuật Lắp Đặt!", "error");
     }
     if (!canDeleteInstallationOrder(record)) {
       return showToast("⚠️ Không thể xóa đơn đã hoàn thành, thất bại hoặc đã tạo phiếu bảo hành!", "error");
@@ -2697,6 +2758,9 @@ function ReceptionApp() {
 
   const handleInstallDeleteConfirm = async () => {
     if (!installDeleteRecord) return;
+    if (!canManageInstallation || !canDeleteTicket) {
+      return showToast("⛔ Bạn không có quyền xóa đơn thuộc Kỹ Thuật Lắp Đặt!", "error");
+    }
     setIsDeletingInstall(true);
     try {
       const res = await fetch(`${API_BASE}/installations/${installDeleteRecord.id}`, {
@@ -3787,77 +3851,382 @@ function ReceptionApp() {
         {activeWorkflow === 'cleaning' ? (
           <CleaningBoard searchQuery={searchQuery} showToast={showToast} />
         ) : (
-        <div className="kanban-container hide-scrollbar flex-1 items-start">
-          {kanbanColumns.map(col => (
-            <div key={col.id} className={`kanban-col min-w-[280px] sm:min-w-[320px] flex-1 shrink-0 flex flex-col bg-[#0f1424] rounded-xl border border-slate-800 shadow-lg overflow-hidden ${col.colorClass}`}>
+        <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+          {((activeWorkflow === 'repair' && !canManageRepair) ||
+            (activeWorkflow === 'storage' && !canManageStorage) ||
+            (activeWorkflow === 'delivery' && !canManageDelivery) ||
+            (activeWorkflow === 'installation' && !canManageInstallation && !canInstallWarranty && !canInstallChamCong)) && (
+            <div className="mb-2.5 px-3 py-2 rounded-lg bg-amber-950/30 border border-amber-500/40 text-amber-200 text-xs flex items-center gap-2 shrink-0">
+              <i className="fa-solid fa-eye text-amber-400"></i>
+              <span>
+                Chế độ <strong>Chỉ xem</strong>: Phòng ban của bạn ({userDept || 'Khách'}) không có quyền chỉnh sửa hoặc thao tác trên quy trình này.
+              </span>
+            </div>
+          )}
 
-              <div className={`p-3 border-b border-slate-800 sticky top-0 z-10 flex justify-between items-center ${col.headerBg}`}>
-                <h3 className={`font-bold text-xs sm:text-sm ${col.textColor}`}>{col.title}</h3>
-                <span className="bg-black/40 text-gray-300 px-2 py-0.5 rounded-full text-[10px] font-black border border-slate-700">
-                  {col.items.length}
-                </span>
-              </div>
+          <div className="kanban-container hide-scrollbar flex-1 items-start">
+            {kanbanColumns.map(col => (
+              <div key={col.id} className={`kanban-col min-w-[280px] sm:min-w-[320px] flex-1 shrink-0 flex flex-col bg-[#0f1424] rounded-xl border border-slate-800 shadow-lg overflow-hidden ${col.colorClass}`}>
 
-              <div className="p-2.5 space-y-3">
-                {col.items.length === 0 ? (
-                  loading ? (
-                    <div className="space-y-2.5 animate-pulse">
-                      {[1, 2].map((sk) => (
-                        <div key={sk} className="bg-[#162036]/70 rounded-lg p-3 border border-slate-800 space-y-2">
-                          <div className="flex justify-between">
-                            <div className="h-4 w-20 bg-slate-700/70 rounded"></div>
-                            <div className="h-3 w-14 bg-slate-800 rounded"></div>
+                <div className={`p-3 border-b border-slate-800 sticky top-0 z-10 flex justify-between items-center ${col.headerBg}`}>
+                  <h3 className={`font-bold text-xs sm:text-sm ${col.textColor}`}>{col.title}</h3>
+                  <span className="bg-black/40 text-gray-300 px-2 py-0.5 rounded-full text-[10px] font-black border border-slate-700">
+                    {col.items.length}
+                  </span>
+                </div>
+
+                <div className="p-2.5 space-y-3">
+                  {col.items.length === 0 ? (
+                    loading ? (
+                      <div className="space-y-2.5 animate-pulse">
+                        {[1, 2].map((sk) => (
+                          <div key={sk} className="bg-[#162036]/70 rounded-lg p-3 border border-slate-800 space-y-2">
+                            <div className="flex justify-between">
+                              <div className="h-4 w-20 bg-slate-700/70 rounded"></div>
+                              <div className="h-3 w-14 bg-slate-800 rounded"></div>
+                            </div>
+                            <div className="h-4 w-36 bg-slate-700/60 rounded"></div>
+                            <div className="h-12 w-full bg-slate-900/80 rounded"></div>
                           </div>
-                          <div className="h-4 w-36 bg-slate-700/60 rounded"></div>
-                          <div className="h-12 w-full bg-slate-900/80 rounded"></div>
-                        </div>
-                      ))}
-                    </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-center py-10 opacity-30">
+                        <i className="fa-solid fa-inbox text-2xl mb-1.5"></i>
+                        <p className="text-xs">Chưa có nhiệm vụ</p>
+                      </div>
+                    )
                   ) : (
-                    <div className="text-center py-10 opacity-30">
-                      <i className="fa-solid fa-inbox text-2xl mb-1.5"></i>
-                      <p className="text-xs">Chưa có nhiệm vụ</p>
-                    </div>
-                  )
-                ) : (
-                  col.items.map(r => {
-                    if (activeWorkflow === 'installation') {
-                      const cleanPhone = normalizePhoneDigits(r.phone);
-                      const isCompleted = (r.status || '').toLowerCase() === 'completed';
-                      const hasWarranty = Boolean(
-                        r.warranty_record_id || (Array.isArray(r.warranty_records) && r.warranty_records.length > 0)
-                      );
-                      const isExternalWarranty = Boolean(
-                        r.is_external_warranty || (hasWarranty && !r.warranty_created_at && r.warranty_created_by)
-                      );
-                      const canDeleteInstall = canDeleteTicket && canDeleteInstallationOrder(r);
+                    col.items.map(r => {
+                      if (activeWorkflow === 'installation') {
+                        const cleanPhone = normalizePhoneDigits(r.phone);
+                        const isCompleted = (r.status || '').toLowerCase() === 'completed';
+                        const hasWarranty = Boolean(
+                          r.warranty_record_id || (Array.isArray(r.warranty_records) && r.warranty_records.length > 0)
+                        );
+                        const isExternalWarranty = Boolean(
+                          r.is_external_warranty || (hasWarranty && !r.warranty_created_at && r.warranty_created_by)
+                        );
+                        const canDeleteInstall = canManageInstallation && canDeleteTicket && canDeleteInstallationOrder(r);
+                        const showWarrantyBtn = isCompleted && (hasWarranty || canInstallWarrantyCreate);
+                        const showChamCongBtn = canInstallChamCong && isGhldOrder(r) && (Boolean(r.cham_cong_record) || isCompleted);
+                        const hasAnyInstallAction = canManageInstallation || canDeleteInstall || showWarrantyBtn || showChamCongBtn;
 
-                      return (
-                        <div key={r.id} className="bg-[#162036] rounded-lg p-3 border border-slate-700 hover:border-slate-500 transition-colors shadow-sm relative">
-                          <div className="flex justify-between items-start mb-2">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-[10px] bg-slate-800 text-amber-300 px-2 py-0.5 rounded border border-slate-600 font-mono font-bold">
-                                {r.invoice_code || `#${r.base_job_id}`}
+                        return (
+                          <div key={r.id} className="bg-[#162036] rounded-lg p-3 border border-slate-700 hover:border-slate-500 transition-colors shadow-sm relative">
+                            <div className="flex justify-between items-start mb-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[10px] bg-slate-800 text-amber-300 px-2 py-0.5 rounded border border-slate-600 font-mono font-bold">
+                                  {r.invoice_code || `#${r.base_job_id}`}
+                                </span>
+                                <span className="text-[9px] bg-cyan-500/20 text-cyan-300 px-1.5 py-0.5 rounded border border-cyan-500/30 font-semibold">
+                                  🛠️ Lắp Đặt ({r.customer_type || 'Khách Mới'})
+                                </span>
+                                {hasWarranty && (
+                                  <span
+                                    title={r.warranty_created_by ? `Tạo bởi: ${r.warranty_created_by}` : ''}
+                                    className={`text-[9px] px-1.5 py-0.5 rounded border font-bold ${
+                                      isExternalWarranty
+                                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
+                                        : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                    }`}
+                                  >
+                                    {isExternalWarranty ? '✅ Đã tạo BH (nơi khác)' : '✅ Đã cấp BH'}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-[10px] text-gray-400 font-mono">
+                                {r.created_at ? new Date(r.created_at).toLocaleDateString('vi-VN') : '—'}
                               </span>
-                              <span className="text-[9px] bg-cyan-500/20 text-cyan-300 px-1.5 py-0.5 rounded border border-cyan-500/30 font-semibold">
-                                🛠️ Lắp Đặt ({r.customer_type || 'Khách Mới'})
-                              </span>
-                              {hasWarranty && (
-                                <span
-                                  title={r.warranty_created_by ? `Tạo bởi: ${r.warranty_created_by}` : ''}
-                                  className={`text-[9px] px-1.5 py-0.5 rounded border font-bold ${
-                                    isExternalWarranty
-                                      ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
-                                      : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                            </div>
+
+                            <h4 className="font-bold text-sm text-white">{r.customer_name}</h4>
+
+                            {cleanPhone && (
+                              <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                <a
+                                  href={`tel:${cleanPhone}`}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="inline-flex items-center gap-1 text-xs font-mono font-semibold text-sky-300 hover:underline"
+                                >
+                                  <i className="fa-solid fa-phone text-[10px] text-sky-400"></i>
+                                  <span>{r.phone}</span>
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleCopyPhone(e, r)}
+                                  className={`px-1.5 py-0.5 rounded border text-[10px] transition ${
+                                    copiedPhoneId === r.id
+                                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                      : 'bg-slate-800/90 text-slate-300 border-slate-600/80 hover:bg-slate-700'
                                   }`}
                                 >
-                                  {isExternalWarranty ? '✅ Đã tạo BH (nơi khác)' : '✅ Đã cấp BH'}
+                                  <i className={`fa-solid ${copiedPhoneId === r.id ? 'fa-check' : 'fa-copy'}`}></i>
+                                </button>
+                                <a
+                                  href={`https://zalo.me/${cleanPhone}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-1.5 py-0.5 rounded border border-blue-500/40 bg-blue-500/15 hover:bg-blue-500/30 text-blue-300 text-[10px] font-bold inline-flex items-center gap-1"
+                                >
+                                  <i className="fa-solid fa-comment-dots text-[9px]"></i>
+                                  <span>Zalo</span>
+                                </a>
+                              </div>
+                            )}
+
+                            <div className="mt-2 text-[11px] bg-black/20 p-2 rounded border border-slate-700/50 space-y-1">
+                              <div className="text-slate-300 font-medium">{r.task_name}</div>
+                              <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+                                <span>
+                                  <span className="text-gray-400">Model: </span>
+                                  <span className="text-sky-300 font-semibold">{r.model_hint || 'Chưa xác định'}</span>
                                 </span>
+                                <span>
+                                  <span className="text-gray-400">Serial: </span>
+                                  <span className={`font-mono font-bold ${r.serial_number ? 'text-emerald-300' : 'text-rose-400'}`}>
+                                    {r.serial_number || 'Chưa nhập'}
+                                  </span>
+                                </span>
+                              </div>
+                              {r.address && (
+                                <div>
+                                  <span className="text-gray-400">Địa chỉ: </span>
+                                  <span className="text-slate-200">{r.address}</span>
+                                </div>
+                              )}
+                              {r.assignee_name && (
+                                <div>
+                                  <span className="text-gray-400">Phụ trách: </span>
+                                  <span className="text-amber-200">{r.assignee_name}</span>
+                                </div>
+                              )}
+                              {(r.warranty_created_by || r.warranty_updated_by || r.updated_by) && (
+                                <div className="pt-1 border-t border-slate-700/50 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-slate-400">
+                                  {r.warranty_created_by && (
+                                    <span>Tạo BH: <strong className="text-emerald-300">{r.warranty_created_by}</strong></span>
+                                  )}
+                                  {r.warranty_updated_by && (
+                                    <span>Sửa BH: <strong className="text-sky-300">{r.warranty_updated_by}</strong></span>
+                                  )}
+                                  {!r.warranty_updated_by && r.updated_by && (
+                                    <span>Cập nhật: <strong className="text-sky-300">{r.updated_by}</strong></span>
+                                  )}
+                                </div>
                               )}
                             </div>
-                            <span className="text-[10px] text-gray-400 font-mono">
-                              {r.created_at ? new Date(r.created_at).toLocaleDateString('vi-VN') : '—'}
-                            </span>
+
+                            {hasAnyInstallAction && (
+                            <div className="mt-3 flex flex-wrap gap-1.5 pt-2.5 border-t border-slate-700/50">
+                              {canManageInstallation && (
+                                <button
+                                  type="button"
+                                  onClick={() => openInstallEditModal(r)}
+                                  className="flex-1 min-w-[88px] h-8 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded text-[11px] font-bold transition-all flex items-center justify-center gap-1"
+                                >
+                                  <i className="fa-solid fa-pen-to-square text-sky-400"></i>
+                                  <span>Chuẩn hóa</span>
+                                </button>
+                              )}
+
+                              {canDeleteInstall && (
+                                <button
+                                  type="button"
+                                  onClick={() => openInstallDeleteModal(r)}
+                                  className="w-8 h-8 shrink-0 bg-rose-950/80 hover:bg-rose-600 text-rose-400 hover:text-white border border-rose-800/60 rounded text-[11px] transition-all flex items-center justify-center"
+                                  title="Xóa đơn lắp đặt (khi đã xóa trên Base)"
+                                >
+                                  <i className="fa-solid fa-trash-can"></i>
+                                </button>
+                              )}
+
+                              {isCompleted && (
+                                hasWarranty ? (
+                                  (canInstallWarrantyEdit || canInstallWarrantyDelete) ? (
+                                    <button
+                                      type="button"
+                                      disabled={loadingWarrantyOrderId === r.id}
+                                      onClick={() => openWarrantyModal(r, true)}
+                                      className={`flex-[1.3] min-w-[105px] h-8 text-white rounded text-[11px] font-bold shadow transition-all flex items-center justify-center gap-1 ${
+                                        canInstallWarrantyEdit
+                                          ? isExternalWarranty
+                                            ? 'bg-cyan-700/90 hover:bg-cyan-600'
+                                            : 'bg-amber-600/90 hover:bg-amber-500'
+                                          : 'bg-rose-700/90 hover:bg-rose-600'
+                                      }`}
+                                    >
+                                      <i
+                                        className={`fa-solid ${
+                                          loadingWarrantyOrderId === r.id
+                                            ? 'fa-spinner animate-spin'
+                                            : canInstallWarrantyEdit
+                                              ? 'fa-file-pen'
+                                              : 'fa-trash-can'
+                                        }`}
+                                      ></i>
+                                      <span>
+                                        {canInstallWarrantyEdit
+                                          ? isExternalWarranty
+                                            ? 'Đã tạo BH • Sửa'
+                                            : 'Sửa phiếu BH'
+                                          : 'Xem / Xóa BH'}
+                                      </span>
+                                    </button>
+                                  ) : canInstallWarranty ? (
+                                    <button
+                                      type="button"
+                                      disabled
+                                      title={`Đã tạo phiếu BH bởi ${r.warranty_created_by || 'hệ thống khác'}`}
+                                      className="flex-[1.3] min-w-[105px] h-8 bg-cyan-950/90 text-cyan-300 border border-cyan-700/60 rounded text-[11px] font-bold flex items-center justify-center gap-1 cursor-default"
+                                    >
+                                      <i className="fa-solid fa-circle-check"></i>
+                                      <span>{isExternalWarranty ? 'Đã tạo BH (nơi khác)' : 'Đã tạo phiếu BH'}</span>
+                                    </button>
+                                  ) : null
+                                ) : (
+                                  canInstallWarrantyCreate && (
+                                    <button
+                                      type="button"
+                                      disabled={loadingWarrantyOrderId === r.id}
+                                      onClick={() => openWarrantyModal(r, false)}
+                                      className="flex-[1.3] min-w-[105px] h-8 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[11px] font-bold shadow transition-all flex items-center justify-center gap-1"
+                                    >
+                                      <i
+                                        className={`fa-solid ${
+                                          loadingWarrantyOrderId === r.id ? 'fa-spinner animate-spin' : 'fa-file-shield'
+                                        }`}
+                                      ></i>
+                                      <span>{loadingWarrantyOrderId === r.id ? 'Đang kiểm tra...' : 'Tạo phiếu BH'}</span>
+                                    </button>
+                                  )
+                                )
+                              )}
+
+                              {/* NÚT CHẤM CÔNG LẮP ĐẶT (CHỈ ĐƠN ĐÃ HOÀN THÀNH & CÓ TỪ KHÓA GHLĐ / LẮP ĐẶT) */}
+                              {canInstallChamCong && isGhldOrder(r) && (
+                                r.cham_cong_record ? (
+                                  <button
+                                    type="button"
+                                    disabled
+                                    title={`Đã chấm công: ${Number(r.cham_cong_record.thanh_tien || 0).toLocaleString('vi-VN')}đ (${r.cham_cong_record.trang_thai || 'Chờ duyệt'})`}
+                                    className="flex-1 min-w-[105px] h-8 bg-teal-950/90 text-teal-300 border border-teal-700/60 rounded text-[11px] font-bold flex items-center justify-center gap-1 cursor-default"
+                                  >
+                                    <i className="fa-solid fa-circle-check text-teal-400"></i>
+                                    <span>Đã CC ({r.cham_cong_record.trang_thai || 'Chờ duyệt'})</span>
+                                  </button>
+                                ) : isCompleted ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openChamCongModal(r)}
+                                    className="flex-1 min-w-[105px] h-8 bg-sky-600 hover:bg-sky-500 text-white rounded text-[11px] font-bold shadow transition-all flex items-center justify-center gap-1"
+                                  >
+                                    <i className="fa-solid fa-clipboard-check"></i>
+                                    <span>Chấm công</span>
+                                  </button>
+                                ) : null
+                              )}
+                            </div>
+                          )}
+                          </div>
+                        );
+                      }
+
+                      const status = (r.status || '').toLowerCase();
+                      const process = (r.current_process || 'repair').toLowerCase();
+                      const storageStatus = (r.storage_status || '').toLowerCase();
+                      const deliveryStatus = (r.delivery_status || '').toLowerCase();
+
+                      const isDestroyed = storageStatus === 'destroyed';
+                      const isDeliveryFailed = process === 'delivery' && deliveryStatus === 'failed';
+                      const isReturned = !isDestroyed && !isDeliveryFailed && (status === 'returned' || storageStatus === 'dispatched' || deliveryStatus === 'delivered');
+                      const isDelivery = process === 'delivery' || (deliveryStatus && !['delivered', 'failed'].includes(deliveryStatus));
+                      const isProcessing = process === 'repair' && (status === 'processing' || status === 'repairing');
+
+                      const canEditThisCard = canManageProcess(process);
+                      const canDelete = canEditThisCard && canDeleteTicket;
+                      const smsSentTime = formatSmsTime(r.sms_sent_at || sentSmsMap[String(r.id || r.code)]);
+                      const linkSentTime = formatSmsTime(r.link_sent_at || sentLinkMap[String(r.id || r.code)]);
+                      const isCopied = copiedTicketId === r.id;
+                      const cleanPhone = normalizePhoneDigits(r.phone);
+
+                      return (
+                        <div key={r.id} className="bg-[#162036] rounded-lg p-3 border border-slate-700 hover:border-slate-500 transition-colors shadow-sm relative group">
+
+                          {/* CỤM ICON TRẠNG THÁI + TRẢ KHÁCH + XÓA Ở GÓC PHẢI THẺ */}
+                          <div className="absolute top-2.5 right-2.5 flex items-center gap-1 z-10">
+                            {isDestroyed ? (
+                              <span
+                                className="w-6 h-6 rounded bg-rose-950/70 text-rose-400 border border-rose-500/30 flex items-center justify-center text-[10px]"
+                                title="Đã tiêu hủy"
+                              >
+                                <i className="fa-solid fa-ban"></i>
+                              </span>
+                            ) : isDeliveryFailed ? (
+                              <span
+                                className="w-6 h-6 rounded bg-rose-950/70 text-rose-400 border border-rose-500/30 flex items-center justify-center text-[10px]"
+                                title="Giao thất bại"
+                              >
+                                <i className="fa-solid fa-circle-xmark"></i>
+                              </span>
+                            ) : isReturned ? (
+                              <span
+                                className="w-6 h-6 rounded bg-emerald-900/50 text-emerald-400 border border-emerald-500/30 flex items-center justify-center text-[10px]"
+                                title="Đã trả khách"
+                              >
+                                <i className="fa-solid fa-circle-check"></i>
+                              </span>
+                            ) : canEditThisCard && isDelivery ? (
+                              <button
+                                disabled
+                                className="w-6 h-6 rounded bg-slate-800/60 text-indigo-400 border border-slate-700/50 flex items-center justify-center text-[10px] cursor-not-allowed opacity-70"
+                                title="Đang thuộc quy trình Giao nhận"
+                              >
+                                <i className="fa-solid fa-truck-fast"></i>
+                              </button>
+                            ) : canEditThisCard && isProcessing ? (
+                              <button
+                                disabled
+                                className="w-6 h-6 rounded bg-slate-800/60 text-slate-500 border border-slate-700/50 flex items-center justify-center text-[10px] cursor-not-allowed opacity-60"
+                                title="Đang sửa chữa (Khóa trả)"
+                              >
+                                <i className="fa-solid fa-lock"></i>
+                              </button>
+                            ) : canEditThisCard ? (
+                              <button
+                                onClick={(e) => { e.stopPropagation(); handleReturnClick(r); }}
+                                className="w-6 h-6 rounded bg-amber-600 hover:bg-amber-500 text-white flex items-center justify-center text-[11px] shadow transition-all"
+                                title="Xác nhận trả khách"
+                              >
+                                <i className="fa-solid fa-handshake"></i>
+                              </button>
+                            ) : null}
+
+                            {canDelete && (
+                              <button
+                                onClick={(e) => { e.stopPropagation(); openDeleteModal(r); }}
+                                className="w-6 h-6 rounded bg-rose-950/70 hover:bg-rose-600 text-rose-400 hover:text-white border border-rose-800/60 flex items-center justify-center transition-all opacity-80 hover:opacity-100"
+                                title="Xóa phiếu này"
+                              >
+                                <i className="fa-solid fa-trash-can text-[10px]"></i>
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="flex justify-between items-start mb-2 pr-14">
+                            <div className="flex flex-col gap-1">
+                              <span className="text-[10px] w-fit bg-slate-800 text-slate-300 px-2 py-0.5 rounded border border-slate-600 font-monospace font-bold">
+                                {r.code}
+                              </span>
+
+                              {process === 'delivery' ? (
+                                <span className="text-[9px] w-fit bg-indigo-500/20 text-indigo-300 px-1.5 py-0.5 rounded border border-indigo-500/30 font-semibold">🚚 Q.Trình Giao Nhận</span>
+                              ) : process === 'storage' ? (
+                                <span className="text-[9px] w-fit bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded border border-amber-500/30 font-semibold">📦 Lưu Kho Sửa Chữa</span>
+                              ) : (
+                                <span className="text-[9px] w-fit bg-sky-500/20 text-sky-300 px-1.5 py-0.5 rounded border border-sky-500/30 font-semibold">⚙ Q.Trình Sửa Chữa</span>
+                              )}
+                            </div>
+                            <span className="text-[10px] text-gray-400 font-monospace">{r.created_at ? new Date(r.created_at).toLocaleDateString('vi-VN') : '—'}</span>
                           </div>
 
                           <h4 className="font-bold text-sm text-white">{r.customer_name}</h4>
@@ -3867,27 +4236,33 @@ function ReceptionApp() {
                               <a
                                 href={`tel:${cleanPhone}`}
                                 onClick={(e) => e.stopPropagation()}
-                                className="inline-flex items-center gap-1 text-xs font-mono font-semibold text-sky-300 hover:underline"
+                                title="Nhấn để gọi điện cho khách hàng"
+                                className="inline-flex items-center gap-1 text-xs font-mono font-semibold text-sky-300 hover:text-sky-200 hover:underline"
                               >
                                 <i className="fa-solid fa-phone text-[10px] text-sky-400"></i>
                                 <span>{r.phone}</span>
                               </a>
+
                               <button
                                 type="button"
                                 onClick={(e) => handleCopyPhone(e, r)}
-                                className={`px-1.5 py-0.5 rounded border text-[10px] transition ${
+                                title="Copy số điện thoại"
+                                className={`px-1.5 py-0.5 rounded border text-[10px] transition cursor-pointer ${
                                   copiedPhoneId === r.id
                                     ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                                    : 'bg-slate-800/90 text-slate-300 border-slate-600/80 hover:bg-slate-700'
+                                    : 'bg-slate-800/90 text-slate-300 border-slate-600/80 hover:bg-slate-700 hover:text-white'
                                 }`}
                               >
                                 <i className={`fa-solid ${copiedPhoneId === r.id ? 'fa-check' : 'fa-copy'}`}></i>
                               </button>
+
                               <a
                                 href={`https://zalo.me/${cleanPhone}`}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="px-1.5 py-0.5 rounded border border-blue-500/40 bg-blue-500/15 hover:bg-blue-500/30 text-blue-300 text-[10px] font-bold inline-flex items-center gap-1"
+                                onClick={(e) => e.stopPropagation()}
+                                title={`Mở chat Zalo với khách (${cleanPhone})`}
+                                className="px-1.5 py-0.5 rounded border border-blue-500/40 bg-blue-500/15 hover:bg-blue-500/30 text-blue-300 hover:text-white text-[10px] font-bold inline-flex items-center gap-1 transition"
                               >
                                 <i className="fa-solid fa-comment-dots text-[9px]"></i>
                                 <span>Zalo</span>
@@ -3896,373 +4271,99 @@ function ReceptionApp() {
                           )}
 
                           <div className="mt-2 text-[11px] bg-black/20 p-2 rounded border border-slate-700/50 space-y-1">
-                            <div className="text-slate-300 font-medium">{r.task_name}</div>
-                            <div className="flex flex-wrap gap-x-3 gap-y-0.5">
-                              <span>
-                                <span className="text-gray-400">Model: </span>
-                                <span className="text-sky-300 font-semibold">{r.model_hint || 'Chưa xác định'}</span>
-                              </span>
-                              <span>
-                                <span className="text-gray-400">Serial: </span>
-                                <span className={`font-mono font-bold ${r.serial_number ? 'text-emerald-300' : 'text-rose-400'}`}>
-                                  {r.serial_number || 'Chưa nhập'}
-                                </span>
+                            <div>
+                              <span className="text-gray-400">Ghi chú: </span>
+                              <span className="text-amber-100 font-medium">
+                                {r.note && !['chưa ghi chú', 'chưa ghi nhận'].includes(r.note.trim().toLowerCase()) ? r.note : ''}
                               </span>
                             </div>
+                            {r.received_note && (
+                              <div>
+                                <span className="text-gray-400">Nhận máy: </span>
+                                <span className="text-slate-300">{r.received_note}</span>
+                              </div>
+                            )}
                             {r.address && (
                               <div>
-                                <span className="text-gray-400">Địa chỉ: </span>
-                                <span className="text-slate-200">{r.address}</span>
-                              </div>
-                            )}
-                            {r.assignee_name && (
-                              <div>
-                                <span className="text-gray-400">Phụ trách: </span>
-                                <span className="text-amber-200">{r.assignee_name}</span>
-                              </div>
-                            )}
-                            {(r.warranty_created_by || r.warranty_updated_by || r.updated_by) && (
-                              <div className="pt-1 border-t border-slate-700/50 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-slate-400">
-                                {r.warranty_created_by && (
-                                  <span>Tạo BH: <strong className="text-emerald-300">{r.warranty_created_by}</strong></span>
-                                )}
-                                {r.warranty_updated_by && (
-                                  <span>Sửa BH: <strong className="text-sky-300">{r.warranty_updated_by}</strong></span>
-                                )}
-                                {!r.warranty_updated_by && r.updated_by && (
-                                  <span>Cập nhật: <strong className="text-sky-300">{r.updated_by}</strong></span>
-                                )}
+                                <span className="text-gray-400">{process === 'delivery' ? 'Chành xe / ĐC: ' : 'Thông tin: '}</span>
+                                <span className="text-sky-300">{r.address}</span>
                               </div>
                             )}
                           </div>
 
-                          <div className="mt-3 flex flex-wrap gap-1.5 pt-2.5 border-t border-slate-700/50">
-							  <button
-								type="button"
-								onClick={() => openInstallEditModal(r)}
-								className="flex-1 min-w-[88px] h-8 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded text-[11px] font-bold transition-all flex items-center justify-center gap-1"
-							  >
-								<i className="fa-solid fa-pen-to-square text-sky-400"></i>
-								<span>Chuẩn hóa</span>
-							  </button>
+                          {canEditThisCard ? (
+                            <div className="mt-3 flex gap-1.5 pt-3 border-t border-slate-700/50">
+                              <button
+                                onClick={() => openEditModal(r)}
+                                className="flex-1 h-8 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded text-[11px] font-bold transition-all"
+                                title="Sửa thông tin"
+                              >
+                                <i className="fa-solid fa-pen"></i>
+                              </button>
 
-							  {canDeleteInstall && (
-								<button
-								  type="button"
-								  onClick={() => openInstallDeleteModal(r)}
-								  className="w-8 h-8 shrink-0 bg-rose-950/80 hover:bg-rose-600 text-rose-400 hover:text-white border border-rose-800/60 rounded text-[11px] transition-all flex items-center justify-center"
-								  title="Xóa đơn lắp đặt (khi đã xóa trên Base)"
-								>
-								  <i className="fa-solid fa-trash-can"></i>
-								</button>
-							  )}
+                              <button
+                                onClick={() => handleSmsClick(r)}
+                                className={`flex-[2] h-8 rounded text-[11px] font-bold transition-all flex items-center justify-center gap-1 ${
+                                  smsSentTime
+                                    ? 'bg-sky-950/80 hover:bg-sky-900 text-sky-300 border border-sky-500/40'
+                                    : 'bg-sky-600/80 hover:bg-sky-500 text-white'
+                                }`}
+                                title={
+                                  smsSentTime
+                                    ? `Đã gửi SMS lúc ${smsSentTime}${r.sms_sent_by ? ` (${r.sms_sent_by})` : ''} — Nhấn để gửi lại`
+                                    : 'Gửi tin nhắn SMS cho khách'
+                                }
+                              >
+                                <i className={`fa-solid ${smsSentTime ? 'fa-check-double text-sky-400' : 'fa-sms'}`}></i>
+                                <span>{smsSentTime ? 'Đã SMS' : 'SMS'}</span>
+                              </button>
 
-							  {isCompleted && (
-                hasWarranty ? (
-                  (canInstallWarrantyEdit || canInstallWarrantyDelete) ? (
-                    <button
-                      type="button"
-                      disabled={loadingWarrantyOrderId === r.id}
-                      onClick={() => openWarrantyModal(r, true)}
-                      className={`flex-[1.3] min-w-[105px] h-8 text-white rounded text-[11px] font-bold shadow transition-all flex items-center justify-center gap-1 ${
-                        canInstallWarrantyEdit
-                          ? isExternalWarranty
-                            ? 'bg-cyan-700/90 hover:bg-cyan-600'
-                            : 'bg-amber-600/90 hover:bg-amber-500'
-                          : 'bg-rose-700/90 hover:bg-rose-600'
-                      }`}
-                    >
-                      <i
-                        className={`fa-solid ${
-                          loadingWarrantyOrderId === r.id
-                            ? 'fa-spinner animate-spin'
-                            : canInstallWarrantyEdit
-                              ? 'fa-file-pen'
-                              : 'fa-trash-can'
-                        }`}
-                      ></i>
-                      <span>
-                        {canInstallWarrantyEdit
-                          ? isExternalWarranty
-                            ? 'Đã tạo BH • Sửa'
-                            : 'Sửa phiếu BH'
-                          : 'Xem / Xóa BH'}
-                      </span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled
-                      title={`Đã tạo phiếu BH bởi ${r.warranty_created_by || 'hệ thống khác'}`}
-                      className="flex-[1.3] min-w-[105px] h-8 bg-cyan-950/90 text-cyan-300 border border-cyan-700/60 rounded text-[11px] font-bold flex items-center justify-center gap-1 cursor-default"
-                    >
-                      <i className="fa-solid fa-circle-check"></i>
-                      <span>{isExternalWarranty ? 'Đã tạo BH (nơi khác)' : 'Đã tạo phiếu BH'}</span>
-                    </button>
-                  )
-                ) : (
-                  canInstallWarrantyCreate && (
-                    <button
-                      type="button"
-                      disabled={loadingWarrantyOrderId === r.id}
-                      onClick={() => openWarrantyModal(r, false)}
-                      className="flex-[1.3] min-w-[105px] h-8 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[11px] font-bold shadow transition-all flex items-center justify-center gap-1"
-                    >
-                      <i
-                        className={`fa-solid ${
-                          loadingWarrantyOrderId === r.id ? 'fa-spinner animate-spin' : 'fa-file-shield'
-                        }`}
-                      ></i>
-                      <span>{loadingWarrantyOrderId === r.id ? 'Đang kiểm tra...' : 'Tạo phiếu BH'}</span>
-                    </button>
-                  )
-                )
-              )}
-
-							  {/* NÚT CHẤM CÔNG LẮP ĐẶT (CHỈ ĐƠN ĐÃ HOÀN THÀNH & CÓ TỪ KHÓA GHLĐ / LẮP ĐẶT) */}
-							  {canInstallChamCong && isGhldOrder(r) && (
-								r.cham_cong_record ? (
-								  <button
-									type="button"
-									disabled
-									title={`Đã chấm công: ${Number(r.cham_cong_record.thanh_tien || 0).toLocaleString('vi-VN')}đ (${r.cham_cong_record.trang_thai || 'Chờ duyệt'})`}
-									className="flex-1 min-w-[105px] h-8 bg-teal-950/90 text-teal-300 border border-teal-700/60 rounded text-[11px] font-bold flex items-center justify-center gap-1 cursor-default"
-								  >
-									<i className="fa-solid fa-circle-check text-teal-400"></i>
-									<span>Đã CC ({r.cham_cong_record.trang_thai || 'Chờ duyệt'})</span>
-								  </button>
-								) : isCompleted ? (
-								  <button
-									type="button"
-									onClick={() => openChamCongModal(r)}
-									className="flex-1 min-w-[105px] h-8 bg-sky-600 hover:bg-sky-500 text-white rounded text-[11px] font-bold shadow transition-all flex items-center justify-center gap-1"
-								  >
-									<i className="fa-solid fa-clipboard-check"></i>
-									<span>Chấm công</span>
-								  </button>
-								) : null
-							  )}
-							</div>
+                              <button
+                                type="button"
+                                onClick={() => handleShareTrackingLink(r)}
+                                title={
+                                  linkSentTime
+                                    ? `Đã copy gửi khách lúc ${linkSentTime}${r.link_sent_by ? ` (${r.link_sent_by})` : ''}`
+                                    : 'Copy link tra cứu hành trình gửi khách'
+                                }
+                                className={`flex-[2] h-8 rounded text-[11px] font-bold border transition flex items-center justify-center gap-1 cursor-pointer ${
+                                  copiedTicketId === r.id || linkSentTime
+                                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/25'
+                                    : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:bg-slate-700 hover:text-white'
+                                }`}
+                              >
+                                <i className={`fa-solid ${copiedTicketId === r.id || linkSentTime ? 'fa-check-double text-emerald-400' : 'fa-link'} text-[10px]`}></i>
+                                <span>
+                                  {copiedTicketId === r.id
+                                    ? 'Đã copy!'
+                                    : linkSentTime
+                                      ? 'Đã gửi link'
+                                      : 'Copy link'}
+                                </span>
+                              </button>
+                            </div>
+                          ) : (smsSentTime || linkSentTime) ? (
+                            <div className="mt-2.5 pt-2 border-t border-slate-700/50 flex flex-wrap gap-1.5 text-[10px]">
+                              {smsSentTime && (
+                                <span className="px-2 py-0.5 rounded bg-sky-950/60 text-sky-300 border border-sky-500/30 font-semibold">
+                                  <i className="fa-solid fa-check-double mr-1"></i>Đã SMS ({smsSentTime})
+                                </span>
+                              )}
+                              {linkSentTime && (
+                                <span className="px-2 py-0.5 rounded bg-emerald-950/60 text-emerald-300 border border-emerald-500/30 font-semibold">
+                                  <i className="fa-solid fa-check-double mr-1"></i>Đã gửi link ({linkSentTime})
+                                </span>
+                              )}
+                            </div>
+                          ) : null}
                         </div>
                       );
-                    }
-
-                    const status = (r.status || '').toLowerCase();
-                    const process = (r.current_process || 'repair').toLowerCase();
-                    const storageStatus = (r.storage_status || '').toLowerCase();
-                    const deliveryStatus = (r.delivery_status || '').toLowerCase();
-
-                    const isDestroyed = storageStatus === 'destroyed';
-                    const isDeliveryFailed = process === 'delivery' && deliveryStatus === 'failed';
-                    const isReturned = !isDestroyed && !isDeliveryFailed && (status === 'returned' || storageStatus === 'dispatched' || deliveryStatus === 'delivered');
-                    const isDelivery = process === 'delivery' || (deliveryStatus && !['delivered', 'failed'].includes(deliveryStatus));
-                    const isProcessing = process === 'repair' && (status === 'processing' || status === 'repairing');
-
-                    const canDelete = canDeleteTicket;
-                    const smsSentTime = formatSmsTime(r.sms_sent_at || sentSmsMap[String(r.id || r.code)]);
-                    const linkSentTime = formatSmsTime(r.link_sent_at || sentLinkMap[String(r.id || r.code)]);
-                    const isCopied = copiedTicketId === r.id;
-                    const cleanPhone = normalizePhoneDigits(r.phone);
-
-                    return (
-                      <div key={r.id} className="bg-[#162036] rounded-lg p-3 border border-slate-700 hover:border-slate-500 transition-colors shadow-sm relative group">
-
-                        {/* CỤM ICON TRẢ KHÁCH + XÓA Ở GÓC PHẢI THẺ */}
-                        <div className="absolute top-2.5 right-2.5 flex items-center gap-1 z-10">
-                          {isDestroyed ? (
-                            <span
-                              className="w-6 h-6 rounded bg-rose-950/70 text-rose-400 border border-rose-500/30 flex items-center justify-center text-[10px]"
-                              title="Đã tiêu hủy"
-                            >
-                              <i className="fa-solid fa-ban"></i>
-                            </span>
-                          ) : isDeliveryFailed ? (
-                            <span
-                              className="w-6 h-6 rounded bg-rose-950/70 text-rose-400 border border-rose-500/30 flex items-center justify-center text-[10px]"
-                              title="Giao thất bại"
-                            >
-                              <i className="fa-solid fa-circle-xmark"></i>
-                            </span>
-                          ) : isReturned ? (
-                            <span
-                              className="w-6 h-6 rounded bg-emerald-900/50 text-emerald-400 border border-emerald-500/30 flex items-center justify-center text-[10px]"
-                              title="Đã trả khách"
-                            >
-                              <i className="fa-solid fa-circle-check"></i>
-                            </span>
-                          ) : isDelivery ? (
-                            <button
-                              disabled
-                              className="w-6 h-6 rounded bg-slate-800/60 text-indigo-400 border border-slate-700/50 flex items-center justify-center text-[10px] cursor-not-allowed opacity-70"
-                              title="Đang thuộc quy trình Giao nhận"
-                            >
-                              <i className="fa-solid fa-truck-fast"></i>
-                            </button>
-                          ) : isProcessing ? (
-                            <button
-                              disabled
-                              className="w-6 h-6 rounded bg-slate-800/60 text-slate-500 border border-slate-700/50 flex items-center justify-center text-[10px] cursor-not-allowed opacity-60"
-                              title="Đang sửa chữa (Khóa trả)"
-                            >
-                              <i className="fa-solid fa-lock"></i>
-                            </button>
-                          ) : (
-                            <button
-                              onClick={(e) => { e.stopPropagation(); handleReturnClick(r); }}
-                              className="w-6 h-6 rounded bg-amber-600 hover:bg-amber-500 text-white flex items-center justify-center text-[11px] shadow transition-all"
-                              title="Xác nhận trả khách"
-                            >
-                              <i className="fa-solid fa-handshake"></i>
-                            </button>
-                          )}
-
-                          {canDelete && (
-                            <button
-                              onClick={(e) => { e.stopPropagation(); openDeleteModal(r); }}
-                              className="w-6 h-6 rounded bg-rose-950/70 hover:bg-rose-600 text-rose-400 hover:text-white border border-rose-800/60 flex items-center justify-center transition-all opacity-80 hover:opacity-100"
-                              title="Xóa phiếu này"
-                            >
-                              <i className="fa-solid fa-trash-can text-[10px]"></i>
-                            </button>
-                          )}
-                        </div>
-
-                        <div className="flex justify-between items-start mb-2 pr-14">
-                          <div className="flex flex-col gap-1">
-                            <span className="text-[10px] w-fit bg-slate-800 text-slate-300 px-2 py-0.5 rounded border border-slate-600 font-monospace font-bold">
-                              {r.code}
-                            </span>
-
-                            {process === 'delivery' ? (
-                              <span className="text-[9px] w-fit bg-indigo-500/20 text-indigo-300 px-1.5 py-0.5 rounded border border-indigo-500/30 font-semibold">🚚 Q.Trình Giao Nhận</span>
-                            ) : process === 'storage' ? (
-                              <span className="text-[9px] w-fit bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded border border-amber-500/30 font-semibold">📦 Lưu Kho Sửa Chữa</span>
-                            ) : (
-                              <span className="text-[9px] w-fit bg-sky-500/20 text-sky-300 px-1.5 py-0.5 rounded border border-sky-500/30 font-semibold">⚙ Q.Trình Sửa Chữa</span>
-                            )}
-                          </div>
-                          <span className="text-[10px] text-gray-400 font-monospace">{r.created_at ? new Date(r.created_at).toLocaleDateString('vi-VN') : '—'}</span>
-                        </div>
-
-                        <h4 className="font-bold text-sm text-white">{r.customer_name}</h4>
-
-                        {cleanPhone && (
-                          <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                            <a
-                              href={`tel:${cleanPhone}`}
-                              onClick={(e) => e.stopPropagation()}
-                              title="Nhấn để gọi điện cho khách hàng"
-                              className="inline-flex items-center gap-1 text-xs font-mono font-semibold text-sky-300 hover:text-sky-200 hover:underline"
-                            >
-                              <i className="fa-solid fa-phone text-[10px] text-sky-400"></i>
-                              <span>{r.phone}</span>
-                            </a>
-
-                            <button
-                              type="button"
-                              onClick={(e) => handleCopyPhone(e, r)}
-                              title="Copy số điện thoại"
-                              className={`px-1.5 py-0.5 rounded border text-[10px] transition cursor-pointer ${
-                                copiedPhoneId === r.id
-                                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                                  : 'bg-slate-800/90 text-slate-300 border-slate-600/80 hover:bg-slate-700 hover:text-white'
-                              }`}
-                            >
-                              <i className={`fa-solid ${copiedPhoneId === r.id ? 'fa-check' : 'fa-copy'}`}></i>
-                            </button>
-
-                            <a
-                              href={`https://zalo.me/${cleanPhone}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                              title={`Mở chat Zalo với khách (${cleanPhone})`}
-                              className="px-1.5 py-0.5 rounded border border-blue-500/40 bg-blue-500/15 hover:bg-blue-500/30 text-blue-300 hover:text-white text-[10px] font-bold inline-flex items-center gap-1 transition"
-                            >
-                              <i className="fa-solid fa-comment-dots text-[9px]"></i>
-                              <span>Zalo</span>
-                            </a>
-                          </div>
-                        )}
-
-                        <div className="mt-2 text-[11px] bg-black/20 p-2 rounded border border-slate-700/50 space-y-1">
-                          <div>
-                            <span className="text-gray-400">Ghi chú: </span>
-                            <span className="text-amber-100 font-medium">
-                              {r.note && !['chưa ghi chú', 'chưa ghi nhận'].includes(r.note.trim().toLowerCase()) ? r.note : ''}
-                            </span>
-                          </div>
-                          {r.received_note && (
-                            <div>
-                              <span className="text-gray-400">Nhận máy: </span>
-                              <span className="text-slate-300">{r.received_note}</span>
-                            </div>
-                          )}
-                          {r.address && (
-                            <div>
-                              <span className="text-gray-400">{process === 'delivery' ? 'Chành xe / ĐC: ' : 'Thông tin: '}</span>
-                              <span className="text-sky-300">{r.address}</span>
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="mt-3 flex gap-1.5 pt-3 border-t border-slate-700/50">
-                          <button
-                            onClick={() => openEditModal(r)}
-                            className="flex-1 h-8 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded text-[11px] font-bold transition-all"
-                            title="Sửa thông tin"
-                          >
-                            <i className="fa-solid fa-pen"></i>
-                          </button>
-
-                          <button
-                            onClick={() => handleSmsClick(r)}
-                            className={`flex-[2] h-8 rounded text-[11px] font-bold transition-all flex items-center justify-center gap-1 ${
-                              smsSentTime
-                                ? 'bg-sky-950/80 hover:bg-sky-900 text-sky-300 border border-sky-500/40'
-                                : 'bg-sky-600/80 hover:bg-sky-500 text-white'
-                            }`}
-                            title={
-                              smsSentTime
-                                ? `Đã gửi SMS lúc ${smsSentTime}${r.sms_sent_by ? ` (${r.sms_sent_by})` : ''} — Nhấn để gửi lại`
-                                : 'Gửi tin nhắn SMS cho khách'
-                            }
-                          >
-                            <i className={`fa-solid ${smsSentTime ? 'fa-check-double text-sky-400' : 'fa-sms'}`}></i>
-                            <span>{smsSentTime ? 'Đã SMS' : 'SMS'}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleShareTrackingLink(r)}
-                            title={
-                              linkSentTime
-                                ? `Đã copy gửi khách lúc ${linkSentTime}${r.link_sent_by ? ` (${r.link_sent_by})` : ''}`
-                                : 'Copy link tra cứu hành trình gửi khách'
-                            }
-                            className={`flex-[2] h-8 rounded text-[11px] font-bold border transition flex items-center justify-center gap-1 cursor-pointer ${
-                              copiedTicketId === r.id || linkSentTime
-                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/25'
-                                : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:bg-slate-700 hover:text-white'
-                            }`}
-                          >
-                            <i className={`fa-solid ${copiedTicketId === r.id || linkSentTime ? 'fa-check-double text-emerald-400' : 'fa-link'} text-[10px]`}></i>
-                            <span>
-                              {copiedTicketId === r.id
-                                ? 'Đã copy!'
-                                : linkSentTime
-                                  ? 'Đã gửi link'
-                                  : 'Copy link'}
-                            </span>
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
+                    })
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
         )}
       </div>

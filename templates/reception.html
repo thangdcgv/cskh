@@ -3,15 +3,12 @@
 
 {% block head %}
 {{ super() }}
-<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script defer crossorigin src="https://cdn.jsdelivr.net/npm/react@18/umd/react.production.min.js"></script>
+<script defer crossorigin src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.production.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/@babel/standalone/babel.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 
 <style>
-  /* =========================================================
-     1. TIỆN ÍCH CHUNG & BỐ CỤC KANBAN
-     ========================================================= */
   .hide-scrollbar::-webkit-scrollbar {
     display: none;
   }
@@ -27,144 +24,200 @@
     padding-bottom: 1rem;
     height: 100%;
   }
-
-  /* =========================================================
-     2. MODAL CHẤM CÔNG LẮP ĐẶT (GHLĐ)
-     ========================================================= */
-  /* Cụm chọn tùy chọn (Đi tỉnh, Ngoài giờ, Có thợ phụ) */
-  .cc-options-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 8px;
-    margin: 12px 0;
+  /* ================= THEME SÁNG (LIGHT) ================= */
+  html[data-theme="light"] .bg-\[\#0f1424\],
+  html[data-theme="light"] .bg-\[\#0e1424\] {
+    background-color: #ffffff !important;
+    border-color: #cbd5e1 !important;
   }
-  .cc-check-pill {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 10px;
-    border: 1px solid var(--border-color, #2a3649);
-    border-radius: 8px;
-    background: var(--bg-input, #131c2e);
-    cursor: pointer;
-    user-select: none;
-    transition: border-color 0.15s, background 0.15s;
+  html[data-theme="light"] .bg-\[\#162036\],
+  html[data-theme="light"] .bg-\[\#162036\]\/70 {
+    background-color: #f8fafc !important;
+    border-color: #cbd5e1 !important;
   }
-  .cc-check-pill:has(input:checked) {
-    border-color: #0ea5e9;
-    background: rgba(14, 165, 233, 0.12);
+  html[data-theme="light"] .bg-\[\#0a0f1d\]\/70,
+  html[data-theme="light"] .bg-slate-900,
+  html[data-theme="light"] .bg-slate-900\/90,
+  html[data-theme="light"] .bg-slate-900\/95,
+  html[data-theme="light"] .bg-slate-950\/80 {
+    background-color: #ffffff !important;
+    border-color: #cbd5e1 !important;
   }
-  .cc-check-pill input[type="checkbox"] {
-    width: 17px !important;
-    height: 17px !important;
-    min-width: 17px !important;
-    padding: 0 !important;
-    margin: 0 !important;
-    accent-color: #0ea5e9;
-    cursor: pointer;
+  html[data-theme="light"] .bg-slate-800,
+  html[data-theme="light"] .bg-slate-800\/40,
+  html[data-theme="light"] .bg-slate-800\/80,
+  html[data-theme="light"] .bg-slate-800\/90,
+  html[data-theme="light"] .bg-slate-700 {
+    background-color: #e2e8f0 !important;
+    border-color: #cbd5e1 !important;
   }
-  .cc-check-pill span {
-    font-size: 13px;
-    font-weight: 500;
-    line-height: 1.25;
-    white-space: nowrap;
+  html[data-theme="light"] .bg-black\/20,
+  html[data-theme="light"] .bg-black\/40 {
+    background-color: rgba(15, 23, 42, 0.04) !important;
+    border-color: #e2e8f0 !important;
   }
 
-  /* Cụm tăng/giảm số lượng máy (- [0] +) */
-  .cc-machine-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 8px;
+  /* Header các cột Kanban - Theme Sáng */
+  html[data-theme="light"] .bg-\[\#181208\] { background-color: #fef3c7 !important; }
+  html[data-theme="light"] .bg-\[\#081524\] { background-color: #e0f2fe !important; }
+  html[data-theme="light"] .bg-\[\#061711\] { background-color: #d1fae5 !important; }
+  html[data-theme="light"] .bg-\[\#1c080d\] { background-color: #ffe4e6 !important; }
+  html[data-theme="light"] .bg-\[\#120a1a\] { background-color: #f3e8ff !important; }
+  html[data-theme="light"] .bg-\[\#0e0e26\] { background-color: #e0e7ff !important; }
+
+  /* Chữ & độ tương phản - Theme Sáng */
+  html[data-theme="light"] .text-white,
+  html[data-theme="light"] .text-slate-100,
+  html[data-theme="light"] .text-slate-200 { color: #0f172a !important; }
+  html[data-theme="light"] .text-slate-300,
+  html[data-theme="light"] .text-gray-300 { color: #334155 !important; }
+  html[data-theme="light"] .text-gray-400,
+  html[data-theme="light"] .text-slate-400 { color: #64748b !important; }
+  html[data-theme="light"] .text-amber-100,
+  html[data-theme="light"] .text-amber-200,
+  html[data-theme="light"] .text-amber-300,
+  html[data-theme="light"] .text-amber-400 { color: #b45309 !important; }
+  html[data-theme="light"] .text-sky-100,
+  html[data-theme="light"] .text-sky-200,
+  html[data-theme="light"] .text-sky-300,
+  html[data-theme="light"] .text-sky-400 { color: #0369a1 !important; }
+  html[data-theme="light"] .text-emerald-200,
+  html[data-theme="light"] .text-emerald-300,
+  html[data-theme="light"] .text-emerald-400 { color: #047857 !important; }
+  html[data-theme="light"] .text-rose-200,
+  html[data-theme="light"] .text-rose-300,
+  html[data-theme="light"] .text-rose-400 { color: #be123c !important; }
+  html[data-theme="light"] .border-slate-800,
+  html[data-theme="light"] .border-slate-700,
+  html[data-theme="light"] .border-slate-600 { border-color: #cbd5e1 !important; }
+
+  /* ================= THEME DỊU MẮT (EYE-CARE / SEPIA) ================= */
+  html[data-theme="eyecare"] .bg-\[\#0f1424\],
+  html[data-theme="eyecare"] .bg-\[\#0e1424\],
+  html[data-theme="sepia"] .bg-\[\#0f1424\],
+  html[data-theme="sepia"] .bg-\[\#0e1424\] {
+    background-color: #fbf7ef !important;
+    border-color: #dfd5c2 !important;
   }
-  .cc-stepper {
-    display: flex;
-    align-items: center;
-    border: 1px solid var(--border-color, #2a3649);
-    border-radius: 8px;
-    background: var(--bg-input, #131c2e);
-    overflow: hidden;
-    height: 38px;
+  html[data-theme="eyecare"] .bg-\[\#162036\],
+  html[data-theme="eyecare"] .bg-\[\#162036\]\/70,
+  html[data-theme="sepia"] .bg-\[\#162036\],
+  html[data-theme="sepia"] .bg-\[\#162036\]\/70 {
+    background-color: #f4ede0 !important;
+    border-color: #d8ccb6 !important;
   }
-  .cc-stepper button {
-    width: 32px;
-    height: 100%;
-    border: none;
-    background: transparent;
-    color: inherit;
-    font-size: 16px;
-    font-weight: 600;
-    cursor: pointer;
+  html[data-theme="eyecare"] .bg-\[\#0a0f1d\]\/70,
+  html[data-theme="eyecare"] .bg-slate-900,
+  html[data-theme="eyecare"] .bg-slate-900\/90,
+  html[data-theme="eyecare"] .bg-slate-900\/95,
+  html[data-theme="eyecare"] .bg-slate-950\/80,
+  html[data-theme="sepia"] .bg-\[\#0a0f1d\]\/70,
+  html[data-theme="sepia"] .bg-slate-900,
+  html[data-theme="sepia"] .bg-slate-900\/90,
+  html[data-theme="sepia"] .bg-slate-900\/95,
+  html[data-theme="sepia"] .bg-slate-950\/80 {
+    background-color: #fcf9f2 !important;
+    border-color: #d8ccb6 !important;
   }
-  .cc-stepper button:hover {
-    background: rgba(148, 163, 184, 0.14);
+  html[data-theme="eyecare"] .bg-slate-800,
+  html[data-theme="eyecare"] .bg-slate-800\/40,
+  html[data-theme="eyecare"] .bg-slate-800\/80,
+  html[data-theme="eyecare"] .bg-slate-800\/90,
+  html[data-theme="eyecare"] .bg-slate-700,
+  html[data-theme="sepia"] .bg-slate-800,
+  html[data-theme="sepia"] .bg-slate-800\/40,
+  html[data-theme="sepia"] .bg-slate-800\/80,
+  html[data-theme="sepia"] .bg-slate-800\/90,
+  html[data-theme="sepia"] .bg-slate-700 {
+    background-color: #eae0ce !important;
+    border-color: #d6c8b0 !important;
   }
-  .cc-stepper input[type="number"] {
-    width: 100% !important;
-    height: 100% !important;
-    border: none !important;
-    border-left: 1px solid var(--border-color, #2a3649) !important;
-    border-right: 1px solid var(--border-color, #2a3649) !important;
-    border-radius: 0 !important;
-    background: transparent !important;
-    text-align: center !important;
-    padding: 0 !important;
-    font-weight: 600;
-    appearance: textfield;
-    -moz-appearance: textfield;
-  }
-  .cc-stepper input[type="number"]::-webkit-inner-spin-button,
-  .cc-stepper input[type="number"]::-webkit-outer-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
+  html[data-theme="eyecare"] .bg-black\/20,
+  html[data-theme="eyecare"] .bg-black\/40,
+  html[data-theme="sepia"] .bg-black\/20,
+  html[data-theme="sepia"] .bg-black\/40 {
+    background-color: rgba(82, 63, 36, 0.06) !important;
+    border-color: #dfd5c2 !important;
   }
 
-  /* Ô nhập KM có hậu tố đơn vị */
-  .cc-unit-wrap {
-    position: relative;
-    display: flex;
-    align-items: center;
-  }
-  .cc-unit-wrap input {
-    padding-right: 38px !important;
-  }
-  .cc-unit-tag {
-    position: absolute;
-    right: 12px;
-    font-size: 12px;
-    font-weight: 600;
-    opacity: 0.65;
-    pointer-events: none;
-  }
+  /* Header các cột Kanban - Theme Dịu mắt */
+  html[data-theme="eyecare"] .bg-\[\#181208\], html[data-theme="sepia"] .bg-\[\#181208\] { background-color: #f3e4c6 !important; }
+  html[data-theme="eyecare"] .bg-\[\#081524\], html[data-theme="sepia"] .bg-\[\#081524\] { background-color: #dfeaf0 !important; }
+  html[data-theme="eyecare"] .bg-\[\#061711\], html[data-theme="sepia"] .bg-\[\#061711\] { background-color: #dcece2 !important; }
+  html[data-theme="eyecare"] .bg-\[\#1c080d\], html[data-theme="sepia"] .bg-\[\#1c080d\] { background-color: #f4dfe2 !important; }
+  html[data-theme="eyecare"] .bg-\[\#120a1a\], html[data-theme="sepia"] .bg-\[\#120a1a\] { background-color: #ebe2f2 !important; }
+  html[data-theme="eyecare"] .bg-\[\#0e0e26\], html[data-theme="sepia"] .bg-\[\#0e0e26\] { background-color: #e2e5f2 !important; }
 
-  /* Khung upload & lưới xem trước ảnh */
-  .cc-upload-box {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 10px 12px;
-    border: 1px solid var(--border-color, #2a3649);
-    border-radius: 8px;
-    background: var(--bg-input, #131c2e);
-  }
-  .cc-preview-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(68px, 1fr));
-    gap: 8px;
-    margin-top: 8px;
-  }
-  .cc-preview-grid:empty {
-    display: none;
-  }
+  /* Chữ & độ tương phản - Theme Dịu mắt */
+  html[data-theme="eyecare"] .text-white,
+  html[data-theme="eyecare"] .text-slate-100,
+  html[data-theme="eyecare"] .text-slate-200,
+  html[data-theme="sepia"] .text-white,
+  html[data-theme="sepia"] .text-slate-100,
+  html[data-theme="sepia"] .text-slate-200 { color: #2b2116 !important; }
+  html[data-theme="eyecare"] .text-slate-300,
+  html[data-theme="eyecare"] .text-gray-300,
+  html[data-theme="sepia"] .text-slate-300,
+  html[data-theme="sepia"] .text-gray-300 { color: #4a3c2c !important; }
+  html[data-theme="eyecare"] .text-gray-400,
+  html[data-theme="eyecare"] .text-slate-400,
+  html[data-theme="sepia"] .text-gray-400,
+  html[data-theme="sepia"] .text-slate-400 { color: #756552 !important; }
+  html[data-theme="eyecare"] .text-amber-100,
+  html[data-theme="eyecare"] .text-amber-200,
+  html[data-theme="eyecare"] .text-amber-300,
+  html[data-theme="eyecare"] .text-amber-400,
+  html[data-theme="sepia"] .text-amber-100,
+  html[data-theme="sepia"] .text-amber-200,
+  html[data-theme="sepia"] .text-amber-300,
+  html[data-theme="sepia"] .text-amber-400 { color: #9a4508 !important; }
+  html[data-theme="eyecare"] .text-sky-100,
+  html[data-theme="eyecare"] .text-sky-200,
+  html[data-theme="eyecare"] .text-sky-300,
+  html[data-theme="eyecare"] .text-sky-400,
+  html[data-theme="sepia"] .text-sky-100,
+  html[data-theme="sepia"] .text-sky-200,
+  html[data-theme="sepia"] .text-sky-300,
+  html[data-theme="sepia"] .text-sky-400 { color: #0b5d8a !important; }
+  html[data-theme="eyecare"] .text-emerald-200,
+  html[data-theme="eyecare"] .text-emerald-300,
+  html[data-theme="eyecare"] .text-emerald-400,
+  html[data-theme="sepia"] .text-emerald-200,
+  html[data-theme="sepia"] .text-emerald-300,
+  html[data-theme="sepia"] .text-emerald-400 { color: #0d684b !important; }
+  html[data-theme="eyecare"] .text-rose-200,
+  html[data-theme="eyecare"] .text-rose-300,
+  html[data-theme="eyecare"] .text-rose-400,
+  html[data-theme="sepia"] .text-rose-200,
+  html[data-theme="sepia"] .text-rose-300,
+  html[data-theme="sepia"] .text-rose-400 { color: #a61b3a !important; }
+  html[data-theme="eyecare"] .border-slate-800,
+  html[data-theme="eyecare"] .border-slate-700,
+  html[data-theme="eyecare"] .border-slate-600,
+  html[data-theme="sepia"] .border-slate-800,
+  html[data-theme="sepia"] .border-slate-700,
+  html[data-theme="sepia"] .border-slate-600 { border-color: #d8ccb6 !important; }
 
-  /* =========================================================
-     3. RESPONSIVE MOBILE
-     ========================================================= */
-  @media (max-width: 480px) {
-    .cc-options-grid,
-    .cc-machine-grid {
-      grid-template-columns: 1fr;
-    }
+  /* Giữ nguyên chữ trắng trên các nút hành động màu đậm ở mọi theme */
+  html[data-theme="light"] .bg-sky-600,
+  html[data-theme="light"] .bg-emerald-600,
+  html[data-theme="light"] .bg-amber-600,
+  html[data-theme="light"] .bg-rose-600,
+  html[data-theme="light"] .bg-rose-700\/90,
+  html[data-theme="light"] .bg-cyan-700\/90,
+  html[data-theme="eyecare"] .bg-sky-600,
+  html[data-theme="eyecare"] .bg-emerald-600,
+  html[data-theme="eyecare"] .bg-amber-600,
+  html[data-theme="eyecare"] .bg-rose-600,
+  html[data-theme="eyecare"] .bg-rose-700\/90,
+  html[data-theme="eyecare"] .bg-cyan-700\/90,
+  html[data-theme="sepia"] .bg-sky-600,
+  html[data-theme="sepia"] .bg-emerald-600,
+  html[data-theme="sepia"] .bg-amber-600,
+  html[data-theme="sepia"] .bg-rose-600,
+  html[data-theme="sepia"] .bg-rose-700\/90,
+  html[data-theme="sepia"] .bg-cyan-700\/90 {
+    color: #ffffff !important;
   }
 </style>
 {% endblock %}
@@ -180,6 +233,8 @@
   window.SUPABASE_URL = "{{ supabase_url | default('', true) }}";
   window.SUPABASE_ANON_KEY = "{{ supabase_anon_key | default('', true) }}";
   window.SUPABASE_KEY = window.SUPABASE_ANON_KEY;
+  window.SMS_HOTLINE = "{{ sms_hotline | default('0938580406', true) }}";
+  window.TRACKING_DOMAIN = "{{ tracking_domain | default('https://cskh-nu.vercel.app', true) }}";
   window.CAN_DELETE_TICKET = "{{ 'true' if (user_perms and user_perms.get('can_delete')) else 'false' }}" === "true";
   window.CAN_INSTALL_WARRANTY_CREATE = "{{ 'true' if (user_perms and user_perms.get('can_install_warranty_create')) else 'false' }}" === "true";
   window.CAN_INSTALL_WARRANTY_EDIT = "{{ 'true' if (user_perms and user_perms.get('can_install_warranty_edit')) else 'false' }}" === "true";
@@ -766,31 +821,65 @@ function SalesEditor({ machine, presets, onCancel, onSaved, showToast }) {
   );
 }
 
+const CLEANING_OPTIONS_CACHE_KEY = 'reception_cleaning_options_v1';
+const CLEANING_ITEMS_SWR_KEY = 'reception_cleaning_items_swr_v1';
+
+const loadCachedCleaningOptions = () => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CLEANING_OPTIONS_CACHE_KEY) || 'null');
+    if (raw && Date.now() - (raw.cachedAt || 0) < WARRANTY_CATALOG_TTL_MS) {
+      return raw.data;
+    }
+  } catch {}
+  return null;
+};
+
+const loadSwrCleaningItems = () => {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(CLEANING_ITEMS_SWR_KEY) || 'null');
+    if (raw && Array.isArray(raw.items)) return raw;
+  } catch {}
+  return null;
+};
+
 function CleaningBoard({ searchQuery, showToast }) {
-  const [items, setItems] = useState([]);
-  const [perms, setPerms] = useState({ can_edit: false, can_delete: false });
-  const [options, setOptions] = useState({ printers: [], machine_grade_presets: [], sale_tag_presets: [] });
-  const [loading, setLoading] = useState(true);
+  const initialSwr = useMemo(() => loadSwrCleaningItems(), []);
+  const [items, setItems] = useState(() => initialSwr?.items || []);
+  const [perms, setPerms] = useState(() => initialSwr?.permissions || { can_edit: false, can_delete: false });
+  const [options, setOptions] = useState(
+    () => loadCachedCleaningOptions() || { printers: [], machine_grade_presets: [], sale_tag_presets: [] }
+  );
+  const [loading, setLoading] = useState(!initialSwr);
   const [syncing, setSyncing] = useState(false);
   const [syncLimit, setSyncLimit] = useState(20);
   const [copiedSerialId, setCopiedSerialId] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [gradeFilter, setGradeFilter] = useState('');
   const [saleTagFilter, setSaleTagFilter] = useState('');
+  const [soldVisibleLimit, setSoldVisibleLimit] = useState(40);
   const [standardizing, setStandardizing] = useState(null);
   const [salesEditId, setSalesEditId] = useState(null);
   const [dragId, setDragId] = useState(null);
   const [overCol, setOverCol] = useState(null);
   const reqRef = useRef(0);
+  const realtimeTimerRef = useRef(null);
 
   const loadItems = useCallback(async () => {
     const reqId = ++reqRef.current;
     try {
-      const data = await cleaningRequest('?limit=1000');
+      const data = await cleaningRequest('?limit=300');
       if (reqId !== reqRef.current) return;
-      setItems(data.items || []);
-      setPerms(data.permissions || {});
+      const nextItems = data.items || [];
+      const nextPerms = data.permissions || {};
+      setItems(nextItems);
+      setPerms(nextPerms);
       setLoadError('');
+      try {
+        sessionStorage.setItem(
+          CLEANING_ITEMS_SWR_KEY,
+          JSON.stringify({ items: nextItems, permissions: nextPerms })
+        );
+      } catch {}
     } catch (err) {
       if (reqId === reqRef.current) setLoadError(err.message);
     } finally {
@@ -798,20 +887,33 @@ function CleaningBoard({ searchQuery, showToast }) {
     }
   }, []);
 
-  const loadOptions = useCallback(async () => {
+  const loadOptions = useCallback(async (force = false) => {
+    if (!force && loadCachedCleaningOptions()) return;
     try {
       const data = await cleaningRequest('/options');
-      setOptions({
+      const nextOpts = {
         printers: data.printers || [],
         machine_grade_presets: data.machine_grade_presets || [],
         sale_tag_presets: data.sale_tag_presets || [],
-      });
+      };
+      setOptions(nextOpts);
+      try {
+        localStorage.setItem(
+          CLEANING_OPTIONS_CACHE_KEY,
+          JSON.stringify({ data: nextOpts, cachedAt: Date.now() })
+        );
+      } catch {}
     } catch {}
   }, []);
 
   useEffect(() => {
     loadItems();
-    loadOptions();
+    loadOptions(false);
+
+    const scheduleReload = () => {
+      if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+      realtimeTimerRef.current = setTimeout(() => loadItems(), 350);
+    };
 
     const refreshIfVisible = () => {
       if (document.visibilityState === 'visible') loadItems();
@@ -823,12 +925,13 @@ function CleaningBoard({ searchQuery, showToast }) {
     const channel = client
       ? client
           .channel('refurbished-realtime')
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'refurbished_machines' }, () => loadItems())
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'refurbished_machines' }, scheduleReload)
           .subscribe()
       : null;
 
     return () => {
       clearInterval(timer);
+      if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
       document.removeEventListener('visibilitychange', refreshIfVisible);
       if (channel) client.removeChannel(channel);
     };
@@ -836,7 +939,6 @@ function CleaningBoard({ searchQuery, showToast }) {
 
   const reload = () => {
     loadItems();
-    loadOptions();
   };
 
   const stageOf = (m) => m.kanban_stage || 'cleaned';
@@ -1159,46 +1261,63 @@ function CleaningBoard({ searchQuery, showToast }) {
       <div className="kanban-container hide-scrollbar flex-1 min-h-0 items-stretch">
         {CLEANING_COLUMNS.map((col) => {
           const colItems = visible.filter((m) => stageOf(m) === col.id);
+          const displayedItems = col.id === 'sold' ? colItems.slice(0, soldVisibleLimit) : colItems;
           return (
             <div
               key={col.id}
               data-stage={col.id}
               onDragOver={(e) => {
-                if (!perms.can_edit || dragId === null) return;
+                if (!perms.can_edit) return;
                 e.preventDefault();
-                setOverCol(col.id);
+                e.dataTransfer.dropEffect = 'move';
+                if (overCol !== col.id) setOverCol(col.id);
               }}
               onDragLeave={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget)) setOverCol(null);
+                if (!e.currentTarget.contains(e.relatedTarget)) {
+                  setOverCol((prev) => (prev === col.id ? null : prev));
+                }
               }}
               onDrop={(e) => {
                 e.preventDefault();
-                const machine = items.find((m) => String(m.id) === e.dataTransfer.getData('text/plain'));
                 setOverCol(null);
-                setDragId(null);
-                if (machine) requestMove(machine, col.id);
+                if (!perms.can_edit) return;
+                const rawId = e.dataTransfer.getData('text/plain') || dragId;
+                const targetMachine = items.find((item) => String(item.id) === String(rawId));
+                if (targetMachine) requestMove(targetMachine, col.id);
               }}
-              className={`kanban-col min-w-[280px] sm:min-w-[320px] flex-1 shrink-0 flex flex-col bg-[#0f1424] rounded-xl border shadow-lg overflow-hidden ${
-                overCol === col.id ? 'border-sky-400' : 'border-slate-800'
-              } ${col.colorClass}`}
+              className={`kanban-col min-w-[280px] sm:min-w-[320px] flex-1 shrink-0 flex flex-col bg-[#0f1424] rounded-xl border shadow-lg overflow-hidden transition-all ${col.colorClass} ${
+                overCol === col.id ? 'border-sky-400 ring-2 ring-sky-500/40' : 'border-slate-800'
+              }`}
             >
-              <div className={`p-3 border-b border-slate-800 flex justify-between items-center shrink-0 ${col.headerBg}`}>
+              <div className={`p-3 border-b border-slate-800 sticky top-0 z-10 flex justify-between items-center ${col.headerBg}`}>
                 <div>
                   <h3 className={`font-bold text-xs sm:text-sm ${col.textColor}`}>{col.title}</h3>
-                  <p className="text-[10px] text-slate-500">{col.hint}</p>
+                  {col.hint && <p className="text-[10px] text-slate-400 mt-0.5">{col.hint}</p>}
                 </div>
                 <span className="bg-black/40 text-gray-300 px-2 py-0.5 rounded-full text-[10px] font-black border border-slate-700">
                   {colItems.length}
                 </span>
               </div>
+
               <div className="p-2.5 space-y-3 flex-1 min-h-0 overflow-y-auto">
-                {colItems.length === 0 ? (
+                {displayedItems.length === 0 ? (
                   <div className="text-center py-10 opacity-30">
                     <i className="fa-solid fa-inbox text-2xl mb-1.5"></i>
                     <p className="text-xs">{loading ? 'Đang tải...' : 'Chưa có máy'}</p>
                   </div>
                 ) : (
-                  colItems.map(renderCard)
+                  <>
+                    {displayedItems.map(renderCard)}
+                    {col.id === 'sold' && colItems.length > displayedItems.length && (
+                      <button
+                        type="button"
+                        onClick={() => setSoldVisibleLimit((prev) => prev + 40)}
+                        className="w-full py-2 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-300"
+                      >
+                        Xem thêm ({colItems.length - displayedItems.length} máy đã bán)
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -1228,11 +1347,20 @@ function ReceptionApp() {
   const toastTimerRef = useRef(null);
   const searchReqIdRef = useRef(0);
 
+  const readSwrList = (key) => {
+    try {
+      const raw = JSON.parse(sessionStorage.getItem(key) || 'null');
+      return Array.isArray(raw) ? raw : [];
+    } catch {
+      return [];
+    }
+  };
+
   const [searchQuery, setSearchQuery] = useState('');
-  const [records, setRecords] = useState([]);
-  const [installRecords, setInstallRecords] = useState([]);
-  const [hotlinePhone, setHotlinePhone] = useState('');
-  const [trackingDomain, setTrackingDomain] = useState('https://cskh-nu.vercel.app');
+  const [records, setRecords] = useState(() => readSwrList('reception_swr_repairs'));
+  const [installRecords, setInstallRecords] = useState(() => readSwrList('reception_swr_installations'));
+  const [hotlinePhone] = useState(() => String(window.SMS_HOTLINE || '0938580406').trim());
+  const [trackingDomain] = useState(() => String(window.TRACKING_DOMAIN || 'https://cskh-nu.vercel.app').trim());
   const [activeWorkflow, setActiveWorkflow] = useState(() => resolveInitialWorkflow());
   const mobileTabRefs = useRef({});
 
@@ -1696,21 +1824,6 @@ function ReceptionApp() {
     setDeleteModalRecord(record);
   };
 
-  useEffect(() => {
-    const fetchSettings = async () => {
-      try {
-        const res = await fetch('/api/settings/config');
-        if (res.ok) {
-          const config = await res.json();
-          const hotline = config?.sms_hotline || config?.hotline_repair || config?.hotline_warranty || '';
-          if (hotline) setHotlinePhone(String(hotline).trim());
-          if (config?.tracking_domain) setTrackingDomain(String(config.tracking_domain).trim());
-        }
-      } catch (err) {}
-    };
-    fetchSettings();
-  }, []);
-
   const handleCopyPhone = async (e, record) => {
     e.stopPropagation();
     const cleanPhone = normalizePhoneDigits(record?.phone);
@@ -1885,6 +1998,9 @@ function ReceptionApp() {
     }
   };
 
+  const searchAbortRef = useRef(null);
+  const isFirstLoadRef = useRef(true);
+
   const handleSearch = useCallback(
     async (
       queryStr,
@@ -1896,6 +2012,20 @@ function ReceptionApp() {
         setLoading(false);
         return;
       }
+
+      if (searchAbortRef.current) {
+        searchAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+
+      const isUnfiltered =
+        !(queryStr || '').trim() &&
+        !(extra.staffName || '').trim() &&
+        (extra.staffRole || 'all') === 'all' &&
+        !(extra.from || '').trim() &&
+        !(extra.to || '').trim();
+
       try {
         setLoading(true);
         const params = new URLSearchParams({
@@ -1907,30 +2037,38 @@ function ReceptionApp() {
         });
 
         if (wf === 'installation') {
-          const res = await fetch(`${API_BASE}/installations?${params}`);
+          params.set('limit', '80');
+          const res = await fetch(`${API_BASE}/installations?${params}`, { signal: controller.signal });
           const data = await handleResponse(res);
           if (reqId === searchReqIdRef.current && data.success) {
             const list = data.data || [];
-            // Tự động nạp sẵn SWR Cache nếu Backend đã gộp `warranty_records`
             list.forEach((order) => {
               if (order?.id && Array.isArray(order.warranty_records) && order.warranty_records.length > 0) {
                 warrantyRecordsCacheRef.current.set(String(order.id), order.warranty_records);
               }
             });
             setInstallRecords(list);
+            if (isUnfiltered) {
+              try { sessionStorage.setItem('reception_swr_installations', JSON.stringify(list)); } catch {}
+            }
           }
           return;
         }
 
         params.set('workflow', wf || 'repair');
         params.set('page', '1');
-        params.set('limit', '200');
-        const res = await fetch(`${API_BASE}/search?${params}`);
+        params.set('limit', '120');
+        const res = await fetch(`${API_BASE}/search?${params}`, { signal: controller.signal });
         const data = await handleResponse(res);
         if (reqId === searchReqIdRef.current && data.success) {
-          setRecords(data.data || []);
+          const list = data.data || [];
+          setRecords(list);
+          if (isUnfiltered) {
+            try { sessionStorage.setItem('reception_swr_repairs', JSON.stringify(list)); } catch {}
+          }
         }
       } catch (err) {
+        if (err?.name === 'AbortError') return;
         if (reqId === searchReqIdRef.current) {
           showToast(err.message || 'Lỗi kết nối!', 'error');
         }
@@ -1943,7 +2081,20 @@ function ReceptionApp() {
     [activeWorkflow, staffFilter, staffRoleFilter, dateFrom, dateTo]
   );
 
+  // Chạy ngay lập tức (0ms) khi vào trang hoặc chuyển tab; chỉ debounce 250ms khi đang gõ chữ
   useEffect(() => {
+    const isTyping = Boolean(searchQuery.trim() || staffFilter.trim());
+    if (isFirstLoadRef.current || !isTyping) {
+      isFirstLoadRef.current = false;
+      handleSearch(searchQuery, activeWorkflow, {
+        staffName: staffFilter,
+        staffRole: staffRoleFilter,
+        from: dateFrom,
+        to: dateTo,
+      });
+      return;
+    }
+
     const timer = setTimeout(() => {
       handleSearch(searchQuery, activeWorkflow, {
         staffName: staffFilter,
@@ -1951,7 +2102,7 @@ function ReceptionApp() {
         from: dateFrom,
         to: dateTo,
       });
-    }, 300);
+    }, 250);
     return () => clearTimeout(timer);
   }, [searchQuery, activeWorkflow, staffFilter, staffRoleFilter, dateFrom, dateTo]);
 
@@ -1965,13 +2116,19 @@ function ReceptionApp() {
   useEffect(() => {
     const supabaseClient = getSupabaseClient();
     if (!supabaseClient) return;
+    let repairRealtimeTimer = null;
 
     const channel = supabaseClient
       .channel('reception-realtime')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'repairs' }, () => {
-        if (handleSearchRef.current) {
-          handleSearchRef.current(searchQueryRef.current, activeWorkflowRef.current);
-        }
+        const curWf = activeWorkflowRef.current;
+        if (!['repair', 'storage', 'delivery'].includes(curWf)) return;
+        if (repairRealtimeTimer) clearTimeout(repairRealtimeTimer);
+        repairRealtimeTimer = setTimeout(() => {
+          if (handleSearchRef.current) {
+            handleSearchRef.current(searchQueryRef.current, activeWorkflowRef.current);
+          }
+        }, 400);
       })
       .on(
         'postgres_changes',
@@ -2010,7 +2167,10 @@ function ReceptionApp() {
       )
       .subscribe();
 
-    return () => { supabaseClient.removeChannel(channel); };
+    return () => {
+      if (repairRealtimeTimer) clearTimeout(repairRealtimeTimer);
+      supabaseClient.removeChannel(channel);
+    };
   }, []);
 
   const kanbanColumns = useMemo(() => {
@@ -3438,10 +3598,25 @@ function ReceptionApp() {
 
               <div className="p-2.5 space-y-3">
                 {col.items.length === 0 ? (
-                  <div className="text-center py-10 opacity-30">
-                    <i className="fa-solid fa-inbox text-2xl mb-1.5"></i>
-                    <p className="text-xs">Chưa có nhiệm vụ</p>
-                  </div>
+                  loading ? (
+                    <div className="space-y-2.5 animate-pulse">
+                      {[1, 2].map((sk) => (
+                        <div key={sk} className="bg-[#162036]/70 rounded-lg p-3 border border-slate-800 space-y-2">
+                          <div className="flex justify-between">
+                            <div className="h-4 w-20 bg-slate-700/70 rounded"></div>
+                            <div className="h-3 w-14 bg-slate-800 rounded"></div>
+                          </div>
+                          <div className="h-4 w-36 bg-slate-700/60 rounded"></div>
+                          <div className="h-12 w-full bg-slate-900/80 rounded"></div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-center py-10 opacity-30">
+                      <i className="fa-solid fa-inbox text-2xl mb-1.5"></i>
+                      <p className="text-xs">Chưa có nhiệm vụ</p>
+                    </div>
+                  )
                 ) : (
                   col.items.map(r => {
                     if (activeWorkflow === 'installation') {

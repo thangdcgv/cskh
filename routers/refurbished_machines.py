@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -46,6 +47,7 @@ DEFAULT_SALE_TAG_PRESETS = [
 ]
 
 router = APIRouter(prefix="/api/refurbished-machines", tags=["Refurbished Machines"])
+_cache_lock = threading.Lock()
 _printers_cache: Dict[str, Any] = {"data": [], "expires_at": 0.0}
 _presets_cache: Dict[str, Any] = {"grade": [], "sale": [], "expires_at": 0.0}
 
@@ -86,7 +88,8 @@ def _normalize_serial(raw_serial: Optional[str]) -> str:
     if not raw_serial:
         return ""
     return re.sub(r"\s+", "", str(raw_serial)).upper().strip()
-
+def _escape_ilike(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 def _clean_tag_list(raw_tags: Optional[List[str]]) -> List[str]:
     if not raw_tags:
@@ -209,19 +212,13 @@ async def mark_refurbished_machines_sold_by_serial(
 
     def _run_mark() -> List[str]:
         db = _db()
-        target_list = sorted(norm_targets)
-        query = (
+        res = (
             db.table(TABLE_REFURBISHED)
-            .select("id, serial_number, kanban_stage")
+            .select("id, serial_number")
             .in_("kanban_stage", ["cleaned", "ready_to_sell"])
             .not_.is_("serial_number", "null")
+            .execute()
         )
-        if len(target_list) <= 40:
-            safe_targets = [re.sub(r"[^A-Z0-9\-_./]", "", sn) for sn in target_list]
-            safe_targets = [sn for sn in safe_targets if sn]
-            if safe_targets:
-                query = query.or_(",".join(f"serial_number.ilike.{sn}" for sn in safe_targets))
-        res = query.execute()
         matched_ids: List[str] = []
         matched_serials: List[str] = []
         for row in res.data or []:
@@ -266,18 +263,36 @@ async def mark_refurbished_machines_sold_by_serial(
 
 # ==================== ENDPOINTS ====================
 @router.get("/options")
+def _append_presets_to_cache(new_grades: List[str], new_sale_tags: List[str]) -> None:
+    with _cache_lock:
+        if _presets_cache["expires_at"] <= time.time():
+            return
+        for g in new_grades:
+            if g and g not in _presets_cache["grade"]:
+                _presets_cache["grade"].append(g)
+        for s in new_sale_tags:
+            if s and s not in _presets_cache["sale"]:
+                _presets_cache["sale"].append(s)
+
+
+@router.get("/options")
 async def get_refurbished_options(user: dict = Depends(get_current_user)):
     if not _can_view_refurbished(user):
         raise HTTPException(status_code=403, detail="Bạn không có quyền xem dữ liệu Kỹ Thuật Định Mức.")
 
     def _fetch():
-        now = time.time()
-        if _printers_cache["expires_at"] > now and _printers_cache["data"]:
-            printers = list(_printers_cache["data"])
-        else:
-            printers = []
+        with _cache_lock:
+            now = time.time()
+            need_printers = _printers_cache["expires_at"] <= now
+            need_presets = _presets_cache["expires_at"] <= now
+            printers = list(_printers_cache["data"]) if not need_printers else []
+            grade_presets = list(_presets_cache["grade"]) if not need_presets else []
+            sale_presets = list(_presets_cache["sale"]) if not need_presets else []
+
+        if need_printers:
             try:
                 res = _db().table(TABLE_PRINTERS).select("*").limit(500).execute()
+                loaded_printers = []
                 for row in res.data or []:
                     brand_model = f"{row.get('brand_name') or ''} {row.get('model_code') or ''}".strip()
                     label = (
@@ -288,19 +303,20 @@ async def get_refurbished_options(user: dict = Depends(get_current_user)):
                         or brand_model
                     ).strip()
                     if label:
-                        printers.append({"id": row.get("id"), "name": label})
-                printers.sort(key=lambda x: x["name"].lower())
-                _printers_cache["data"] = list(printers)
-                _printers_cache["expires_at"] = now + 300.0
+                        loaded_printers.append({"id": row.get("id"), "name": label})
+                loaded_printers.sort(key=lambda x: x["name"].lower())
+                with _cache_lock:
+                    _printers_cache["data"] = list(loaded_printers)
+                    _printers_cache["expires_at"] = time.time() + 300.0
+                printers = loaded_printers
             except Exception as exc:
                 logger.warning(f"Không tải được danh mục {TABLE_PRINTERS}: {exc}")
+                with _cache_lock:
+                    printers = list(_printers_cache["data"])
 
-        if _presets_cache["expires_at"] > now and _presets_cache["grade"]:
-            grade_presets = list(_presets_cache["grade"])
-            sale_presets = list(_presets_cache["sale"])
-        else:
-            grade_presets = list(DEFAULT_MACHINE_GRADE_PRESETS)
-            sale_presets = list(DEFAULT_SALE_TAG_PRESETS)
+        if need_presets:
+            loaded_grades = list(DEFAULT_MACHINE_GRADE_PRESETS)
+            loaded_sales = list(DEFAULT_SALE_TAG_PRESETS)
             try:
                 tag_res = (
                     _db()
@@ -313,17 +329,20 @@ async def get_refurbished_options(user: dict = Depends(get_current_user)):
                 for row in tag_res.data or []:
                     for g in row.get("machine_grade") or []:
                         g_clean = str(g or "").strip()
-                        if g_clean and g_clean not in grade_presets:
-                            grade_presets.append(g_clean)
+                        if g_clean and g_clean not in loaded_grades:
+                            loaded_grades.append(g_clean)
                     for s in row.get("sale_tags") or []:
                         s_clean = str(s or "").strip()
-                        if s_clean and s_clean not in sale_presets:
-                            sale_presets.append(s_clean)
-                _presets_cache["grade"] = list(grade_presets)
-                _presets_cache["sale"] = list(sale_presets)
-                _presets_cache["expires_at"] = now + 60.0
+                        if s_clean and s_clean not in loaded_sales:
+                            loaded_sales.append(s_clean)
+                with _cache_lock:
+                    _presets_cache["grade"] = list(loaded_grades)
+                    _presets_cache["sale"] = list(loaded_sales)
+                    _presets_cache["expires_at"] = time.time() + 180.0
             except Exception as exc:
                 logger.debug(f"Không tải được tags mở rộng từ {TABLE_REFURBISHED}: {exc}")
+            grade_presets = loaded_grades
+            sale_presets = loaded_sales
 
         return {
             "printers": printers,
@@ -335,6 +354,7 @@ async def get_refurbished_options(user: dict = Depends(get_current_user)):
     return {"ok": True, **data}
 
 
+@router.get("")
 @router.get("")
 async def list_refurbished_machines(
     q: Optional[str] = Query(default=None),
@@ -355,84 +375,96 @@ async def list_refurbished_machines(
     grade_norm = (grade or "").strip().lower()
     sale_tag_norm = (sale_tag or "").strip().lower()
 
-    def _query():
-        db = _db()
-        if stage_filter:
-            res = (
-                db.table(TABLE_REFURBISHED)
-                .select("*")
-                .eq("kanban_stage", stage_filter)
-                .order("updated_at", desc=True)
-                .limit(limit)
-                .execute()
-            )
-            rows = res.data or []
-        else:
-            active_res = (
-                db.table(TABLE_REFURBISHED)
-                .select("*")
-                .in_("kanban_stage", ["cleaned", "ready_to_sell"])
-                .order("updated_at", desc=True)
-                .limit(500)
-                .execute()
-            )
-            sold_res = (
-                db.table(TABLE_REFURBISHED)
-                .select("*")
-                .eq("kanban_stage", "sold")
-                .order("sold_at", desc=True)
-                .limit(min(limit, 200))
-                .execute()
-            )
-            rows = (active_res.data or []) + (sold_res.data or [])
+    def _fetch_by_stage() -> List[dict]:
+        res = (
+            _db()
+            .table(TABLE_REFURBISHED)
+            .select("*")
+            .eq("kanban_stage", stage_filter)
+            .order("updated_at", desc=True)
+            .limit(limit)
+            .execute()
+        )
+        return res.data or []
 
-        counts = {"cleaned": 0, "ready_to_sell": 0, "sold": 0, "total": 0}
-        filtered: List[dict] = []
+    def _fetch_active() -> List[dict]:
+        res = (
+            _db()
+            .table(TABLE_REFURBISHED)
+            .select("*")
+            .in_("kanban_stage", ["cleaned", "ready_to_sell"])
+            .order("updated_at", desc=True)
+            .limit(500)
+            .execute()
+        )
+        return res.data or []
 
-        for row in rows:
-            st = str(row.get("kanban_stage") or "cleaned").strip().lower()
-            if st in counts:
-                counts[st] += 1
-            counts["total"] += 1
+    def _fetch_sold() -> List[dict]:
+        res = (
+            _db()
+            .table(TABLE_REFURBISHED)
+            .select("*")
+            .eq("kanban_stage", "sold")
+            .order("sold_at", desc=True)
+            .limit(min(limit, 200))
+            .execute()
+        )
+        return res.data or []
 
-            if stage_filter and st != stage_filter:
+    if stage_filter:
+        rows = await asyncio.to_thread(_fetch_by_stage)
+    else:
+        active_rows, sold_rows = await asyncio.gather(
+            asyncio.to_thread(_fetch_active),
+            asyncio.to_thread(_fetch_sold),
+        )
+        rows = active_rows + sold_rows
+
+    counts = {"cleaned": 0, "ready_to_sell": 0, "sold": 0, "total": 0}
+    filtered: List[dict] = []
+
+    for row in rows:
+        st = str(row.get("kanban_stage") or "cleaned").strip().lower()
+        if st in counts:
+            counts[st] += 1
+        counts["total"] += 1
+
+        if stage_filter and st != stage_filter:
+            continue
+
+        if grade_norm:
+            row_grades = [str(x).strip().lower() for x in (row.get("machine_grade") or [])]
+            if grade_norm not in row_grades:
                 continue
 
-            if grade_norm:
-                row_grades = [str(x).strip().lower() for x in (row.get("machine_grade") or [])]
-                if grade_norm not in row_grades:
-                    continue
+        if sale_tag_norm:
+            row_sale_tags = [str(x).strip().lower() for x in (row.get("sale_tags") or [])]
+            if sale_tag_norm not in row_sale_tags:
+                continue
 
-            if sale_tag_norm:
-                row_sale_tags = [str(x).strip().lower() for x in (row.get("sale_tags") or [])]
-                if sale_tag_norm not in row_sale_tags:
-                    continue
+        if q_norm:
+            haystack = " ".join(
+                str(part or "")
+                for part in (
+                    row.get("model_name"),
+                    row.get("serial_number"),
+                    row.get("part_status_summary"),
+                    row.get("tech_note"),
+                    row.get("sale_note"),
+                    row.get("technician_name"),
+                    " ".join(row.get("machine_grade") or []),
+                    " ".join(row.get("sale_tags") or []),
+                )
+            ).lower()
+            if q_norm not in haystack:
+                continue
 
-            if q_norm:
-                haystack = " ".join(
-                    str(part or "")
-                    for part in (
-                        row.get("model_name"),
-                        row.get("serial_number"),
-                        row.get("part_status_summary"),
-                        row.get("tech_note"),
-                        row.get("sale_note"),
-                        row.get("technician_name"),
-                        " ".join(row.get("machine_grade") or []),
-                        " ".join(row.get("sale_tags") or []),
-                    )
-                ).lower()
-                if q_norm not in haystack:
-                    continue
+        filtered.append(row)
 
-            filtered.append(row)
-
-        return {"items": filtered, "counts": counts}
-
-    result = await asyncio.to_thread(_query)
     return {
         "ok": True,
-        **result,
+        "items": filtered,
+        "counts": counts,
         "permissions": {
             "can_edit": _can_edit_refurbished(user),
             "can_delete": _is_admin_user(user) or bool(can_access("reception_delete", user)),
@@ -479,23 +511,26 @@ async def standardize_refurbished_machine(
 
     def _update():
         db = _db()
-        curr_res = db.table(TABLE_REFURBISHED).select("*").eq("id", valid_id).limit(1).execute()
+        curr_res = (
+            db.table(TABLE_REFURBISHED)
+            .select("id, inventory_serial_id, part_status_summary, kanban_stage")
+            .eq("id", valid_id)
+            .limit(1)
+            .execute()
+        )
         if not curr_res.data:
             raise HTTPException(status_code=404, detail="Không tìm thấy thẻ máy cần chuẩn hóa.")
         curr = curr_res.data[0]
 
         if clean_serial:
-            safe_sn = re.sub(r"[^A-Z0-9\-_./]", "", clean_serial)
-            dup_query = (
+            dup_res = (
                 db.table(TABLE_REFURBISHED)
                 .select("id, model_name, serial_number, kanban_stage")
                 .in_("kanban_stage", ["cleaned", "ready_to_sell"])
                 .neq("id", valid_id)
                 .not_.is_("serial_number", "null")
+                .execute()
             )
-            if safe_sn:
-                dup_query = dup_query.ilike("serial_number", safe_sn)
-            dup_res = dup_query.execute()
             for other in dup_res.data or []:
                 if _normalize_serial(other.get("serial_number")) == clean_serial:
                     raise HTTPException(
@@ -508,7 +543,7 @@ async def standardize_refurbished_machine(
             inv_res = (
                 db.table(TABLE_INVENTORY_SERIALS)
                 .select("id")
-                .ilike("serial_number", clean_serial)
+                .ilike("serial_number", _escape_ilike(clean_serial))
                 .limit(1)
                 .execute()
             )
@@ -551,7 +586,7 @@ async def standardize_refurbished_machine(
 
     updated_row = await asyncio.to_thread(_update)
     await _broadcast_refurbished_event("standardized", valid_id)
-    _presets_cache["expires_at"] = 0.0
+    _append_presets_to_cache([], clean_sale_tags)
     return {
         "ok": True,
         "message": "Đã xác nhận chuẩn hóa và chuyển sang Máy có thể bán."
@@ -599,7 +634,7 @@ async def update_refurbished_sales_info(
 
     updated_row = await asyncio.to_thread(_update)
     await _broadcast_refurbished_event("sales_info_updated", valid_id)
-    _presets_cache["expires_at"] = 0.0
+    _append_presets_to_cache(clean_grades, [])
     return {
         "ok": True,
         "message": "Đã cập nhật trạng thái bán hàng cho Kinh doanh.",

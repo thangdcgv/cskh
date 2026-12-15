@@ -13,6 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from concurrent.futures import ThreadPoolExecutor
 from pydantic import BaseModel, ConfigDict, Field
 import httpx
+import threading
 
 try:
     import certifi
@@ -75,6 +76,8 @@ _printers_cache: Dict[str, Any] = {"data": [], "expires_at": 0.0}
 _counts_cache: Dict[str, Any] = {"data": None, "expires_at": 0.0}
 _batches_cache: Dict[str, Any] = {"data": None, "expires_at": 0.0}
 _scanners_cache: Dict[str, Any] = {"data": None, "expires_at": 0.0}
+_fallback_tokens_cache: Dict[str, Any] = {"data": None, "expires_at": 0.0}
+_working_token_cache: Dict[str, Any] = {"token": "", "key_name": "", "expires_at": 0.0}
 _sync_table_has_synced_at: Optional[bool] = None
 
 def _invalidate_inventory_caches(*, rules: bool = False, counts: bool = False, batches: bool = False) -> None:
@@ -376,8 +379,10 @@ def _upsert_model_rule(model_name: str, is_split: bool, actor_name: str) -> None
         logger.warning(f"Không lưu được quy tắc tách model '{model_name}': {exc}")
 
 def _get_fallback_workflow_v1_tokens() -> List[tuple[str, str]]:
-    """Đọc toàn bộ token cấu hình sẵn trong .env và system_settings (chỉ đọc, không sửa quy trình khác)."""
-    import os
+    """Đọc toàn bộ token cấu hình sẵn trong .env và system_settings (có cache 60s)."""
+    now = time.time()
+    if _fallback_tokens_cache["expires_at"] > now and _fallback_tokens_cache["data"] is not None:
+        return list(_fallback_tokens_cache["data"])
 
     found: List[tuple[str, str]] = []
     seen = set()
@@ -422,6 +427,8 @@ def _get_fallback_workflow_v1_tokens() -> List[tuple[str, str]]:
     except Exception as exc:
         logger.warning(f"[INVENTORY-BASE] Lỗi đọc token dự phòng từ system_settings: {exc}")
 
+    _fallback_tokens_cache["data"] = list(found)
+    _fallback_tokens_cache["expires_at"] = now + 60.0
     return found
 
 
@@ -469,8 +476,13 @@ def _classify_base_error(raw_message: str) -> str:
     return "unknown"
 
 
-def _post_to_base_webhook(create_url: str, payload: Dict[str, Any], timeout: int = 18) -> Dict[str, Any]:
-    """Gửi dữ liệu tạo thẻ lên Base.vn qua /extapi/v1/job/create (tự fallback sang token Workflow có sẵn nếu token cấu hình sai app)."""
+def _post_to_base_webhook(
+    create_url: str,
+    payload: Dict[str, Any],
+    timeout: int = 18,
+    client: Optional[httpx.Client] = None,
+) -> Dict[str, Any]:
+    """Gửi dữ liệu tạo thẻ lên Base.vn qua /extapi/v1/job/create (tái sử dụng HTTP connection và cache token hợp lệ)."""
     target = (create_url or "").strip()
     is_webhook_url = target.startswith("http://") or target.startswith("https://")
     ca_bundle: Any = certifi.where() if certifi is not None else True
@@ -487,8 +499,7 @@ def _post_to_base_webhook(create_url: str, payload: Dict[str, Any], timeout: int
     }
     if counter_val != "":
         form_fields["custom_counter"] = counter_val
-    # extapi Workflow yêu cầu danh tính Base hợp lệ: creator_username (người tạo)
-    # và username (người thực thi). Thiếu/sai sẽ trả "Invalid username".
+
     creator_user = str(payload.get("creator_username") or "").strip()
     assignee_user = str(payload.get("username") or creator_user).strip()
     if creator_user:
@@ -497,8 +508,10 @@ def _post_to_base_webhook(create_url: str, payload: Dict[str, Any], timeout: int
         form_fields["username"] = assignee_user
 
     def _post_once(verify_ssl: Any, endpoint: str, form_data: Dict[str, Any]) -> httpx.Response:
-        with httpx.Client(timeout=timeout, verify=verify_ssl) as client:
+        if client is not None and verify_ssl == ca_bundle:
             return client.post(endpoint, data=form_data, headers={"Accept": "application/json"})
+        with httpx.Client(timeout=timeout, verify=verify_ssl) as temp_client:
+            return temp_client.post(endpoint, data=form_data, headers={"Accept": "application/json"})
 
     def _send_safe(endpoint: str, form_data: Dict[str, Any]) -> httpx.Response:
         try:
@@ -511,8 +524,6 @@ def _post_to_base_webhook(create_url: str, payload: Dict[str, Any], timeout: int
     def _parse_resp(resp: httpx.Response) -> Dict[str, Any]:
         status_code = resp.status_code
         raw_text = resp.text.strip()
-        logger.info(f"📥 [INVENTORY-BASE] HTTP {status_code} | response={raw_text[:500]}")
-
         parsed: Any = {}
         if raw_text:
             try:
@@ -532,11 +543,32 @@ def _post_to_base_webhook(create_url: str, payload: Dict[str, Any], timeout: int
 
     try:
         if is_webhook_url:
-            logger.info(f"📤 [INVENTORY-BASE] POST {target} | wf={wf_id} | name={job_name!r}")
             res_dict = _parse_resp(_send_safe(target, form_fields))
             if not res_dict["ok"]:
                 logger.error(f"❌ [INVENTORY-BASE] {res_dict['error']}")
             return res_dict
+
+        if not form_fields.get("username"):
+            msg = (
+                "Chưa cấu hình username Base (người tạo/thực thi nhiệm vụ) nên Base trả 'Invalid username'. "
+                "Vào Cấu hình Base và nhập username tài khoản Base là thành viên của quy trình."
+            )
+            return {"ok": False, "status_code": 0, "error": msg, "fatal": True}
+
+        endpoint = f"{BASE_WORKFLOW_API_URL}/job/create"
+        now = time.time()
+
+        # Ưu tiên cặp (token, key_name) đã chạy thành công gần đây để bỏ qua bước thử sai
+        cached_tok = _working_token_cache.get("token") or ""
+        cached_key = _working_token_cache.get("key_name") or ""
+        if cached_tok and cached_key and _working_token_cache["expires_at"] > now:
+            fast_res = _parse_resp(_send_safe(endpoint, {cached_key: cached_tok, **form_fields}))
+            if fast_res["ok"]:
+                return fast_res
+            raw_fast_err = str(fast_res.get("error") or "")
+            if _classify_base_error(raw_fast_err) == "config":
+                return {"ok": False, "status_code": 200, "error": _friendly_base_error(raw_fast_err), "fatal": True}
+            _working_token_cache["expires_at"] = 0.0
 
         token_candidates: List[tuple[str, str]] = []
         if target:
@@ -547,49 +579,29 @@ def _post_to_base_webhook(create_url: str, payload: Dict[str, Any], timeout: int
 
         if not token_candidates:
             msg = "Chưa có Access Token của app Base Workflow trong Cấu hình Base hoặc .env."
-            logger.warning(f"[INVENTORY-BASE] {msg}")
             return {"ok": False, "status_code": 0, "error": msg}
 
-        # Thiếu username thì Base luôn trả "Invalid username" — báo ngay, không gọi API vô ích.
-        if not form_fields.get("username"):
-            msg = (
-                "Chưa cấu hình username Base (người tạo/thực thi nhiệm vụ) nên Base trả 'Invalid username'. "
-                "Vào Cấu hình Base và nhập username tài khoản Base là thành viên của quy trình."
-            )
-            logger.error(f"❌ [INVENTORY-BASE] {msg}")
-            return {"ok": False, "status_code": 0, "error": msg, "fatal": True}
-
-        endpoint = f"{BASE_WORKFLOW_API_URL}/job/create"
         last_error = "Không gọi được Base API"
         attempts = 0
 
-        # Base v2 bắt buộc truyền key `access_token_v2`; `access_token` chỉ là fallback tạm cho token v1 cũ.
         for token_label, token_val in token_candidates:
             for key_name in ("access_token_v2", "access_token"):
                 attempts += 1
-                logger.info(
-                    f"📤 [INVENTORY-BASE] POST {endpoint} [{token_label}] key={key_name} | wf={wf_id} | "
-                    f"name={job_name!r} | serial={serial_num!r} | counter={counter_val!r} | "
-                    f"user={form_fields.get('username')!r}"
-                )
                 res_dict = _parse_resp(
                     _send_safe(endpoint, {key_name: token_val, **form_fields})
                 )
                 if res_dict["ok"]:
+                    _working_token_cache["token"] = token_val
+                    _working_token_cache["key_name"] = key_name
+                    _working_token_cache["expires_at"] = time.time() + 300.0
                     return res_dict
 
                 raw_err = str(res_dict.get("error") or last_error)
                 last_error = _friendly_base_error(raw_err)
-                logger.warning(
-                    f"⚠️ [INVENTORY-BASE] Token [{token_label}] key={key_name} thất bại: {last_error}"
-                )
-
                 kind = _classify_base_error(raw_err)
                 if kind == "config":
-                    # Lỗi cấu hình (username/scope/quyền) không phụ thuộc token → dừng toàn bộ để tránh spam API.
                     logger.error(f"❌ [INVENTORY-BASE] Lỗi cấu hình, dừng thử token: {last_error}")
                     return {"ok": False, "status_code": 200, "error": last_error, "fatal": True}
-                # kind == token/unknown: thử key còn lại và token tiếp theo.
 
         logger.error(
             f"❌ [INVENTORY-BASE] Thất bại sau {attempts} lần thử ({len(token_candidates)} token): {last_error}"
@@ -811,6 +823,10 @@ async def update_base_config(
             )
         upsert_res = _db().table("system_settings").upsert(rows, on_conflict="key").execute()
         logger.info(f"[INVENTORY-BASE] upsert system_settings result: {getattr(upsert_res, 'data', None)}")
+        _working_token_cache["token"] = ""
+        _working_token_cache["key_name"] = ""
+        _working_token_cache["expires_at"] = 0.0
+        _fallback_tokens_cache["expires_at"] = 0.0
         refreshed = _get_base_cleaning_config(force_refresh=True)
         resolved_target = _resolve_base_create_target(refreshed)
         return refreshed, bool(resolved_target)
@@ -867,14 +883,18 @@ async def list_inventory_items(
         def _get_counts() -> Dict[str, int]:
             if _counts_cache["expires_at"] > now and _counts_cache["data"]:
                 return dict(_counts_cache["data"])
-            c = {"pending": 0, "verified": 0, "completed": 0, "rejected": 0, "all": 0}
-            for st in ("pending", "verified", "completed", "rejected"):
+            statuses = ("pending", "verified", "completed", "rejected")
+
+            def _count_one(st: str) -> tuple[str, int]:
                 try:
                     c_res = db.table(TABLE_SERIALS).select("id", count="exact").eq("status", st).limit(1).execute()
-                    c[st] = int(c_res.count or 0)
+                    return st, int(c_res.count or 0)
                 except Exception:
-                    c[st] = 0
-            c["all"] = sum(c[k] for k in ("pending", "verified", "completed", "rejected"))
+                    return st, 0
+
+            with ThreadPoolExecutor(max_workers=4) as count_pool:
+                c = dict(count_pool.map(_count_one, statuses))
+            c["all"] = sum(c[k] for k in statuses)
             _counts_cache["data"] = dict(c)
             _counts_cache["expires_at"] = time.time() + 15.0
             return c
@@ -985,8 +1005,9 @@ async def list_inventory_items(
                     try:
                         s_res = db.table(TABLE_SYNC).select(sync_cols).in_("serial_id", serial_ids).order("synced_at", desc=False).execute()
                         _sync_table_has_synced_at = True
-                    except Exception:
-                        _sync_table_has_synced_at = False
+                    except Exception as sync_exc:
+                        if any(k in str(sync_exc) for k in ("synced_at", "PGRST204", "42703")):
+                            _sync_table_has_synced_at = False
                         s_res = db.table(TABLE_SYNC).select("serial_id, part_type, base_job_name, base_job_id, base_stage, is_base_done, counter_date").in_("serial_id", serial_ids).execute()
                 for sr in s_res.data or []:
                     sync_by_serial.setdefault(str(sr.get("serial_id")), []).append(sr)
@@ -1383,30 +1404,29 @@ async def sync_items_to_base(
         serial_ids = [it.serial_id for it in body.items]
         serial_res = (
             db.table(TABLE_SERIALS)
-            .select("*")
+            .select("id, serial_number, model_name, printer_id, batch_code, status, created_at")
             .in_("id", serial_ids)
             .execute()
         )
         serial_map = {str(r["id"]): r for r in (serial_res.data or [])}
 
-        # Lấy các bản ghi sync đã có để chống tạo trùng thẻ nếu bấm đồng bộ lại
         existing_sync_map: Dict[str, Dict[str, Dict[str, Any]]] = {}
         try:
             try:
                 ex_res = (
                     db.table(TABLE_SYNC)
-                    .select("*")
+                    .select("serial_id, part_type, base_job_name, base_job_id, synced_at, synced_by")
                     .in_("serial_id", serial_ids)
                     .order("synced_at", desc=True)
                     .execute()
                 )
             except Exception:
-                ex_res = db.table(TABLE_SYNC).select("*").in_("serial_id", serial_ids).execute()
+                ex_res = db.table(TABLE_SYNC).select("serial_id, part_type, base_job_name, base_job_id").in_("serial_id", serial_ids).execute()
             for er in ex_res.data or []:
                 sid = str(er.get("serial_id"))
                 pt = str(er.get("part_type"))
                 bucket = existing_sync_map.setdefault(sid, {})
-                if pt not in bucket:  # giữ bản ghi mới nhất cho mỗi part_type
+                if pt not in bucket:
                     bucket[pt] = er
         except Exception as exc:
             raise HTTPException(
@@ -1414,237 +1434,285 @@ async def sync_items_to_base(
                 detail=f"Bảng public.inventory_base_sync chưa được tạo trên Supabase: {exc}",
             )
 
-        results: List[Dict[str, Any]] = []
-        success_count = 0
-        failed_count = 0
-        skipped_count = 0
         force = bool(body.force)
+        unique_rules: Dict[str, tuple[str, bool]] = {}
+        item_plans: List[Dict[str, Any]] = []
+        api_tasks: List[Dict[str, Any]] = []
 
-        for item in body.items:
+        # Bước 1: Chuẩn bị dữ liệu từng máy và gom rule trùng lặp
+        for idx, item in enumerate(body.items):
             row = serial_map.get(item.serial_id)
             if not row:
-                failed_count += 1
-                results.append(
-                    {
-                        "serial_id": item.serial_id,
-                        "serial_number": "",
-                        "ok": False,
-                        "error": "Không tìm thấy bản ghi trong inventory_serials.",
-                    }
-                )
+                item_plans.append({"idx": idx, "item": item, "invalid_error": "Không tìm thấy bản ghi trong inventory_serials."})
                 continue
 
             serial_num = str(row.get("serial_number") or "").strip()
             model_name = (item.model_name or row.get("model_name") or "").strip()
             if not model_name:
-                failed_count += 1
-                results.append(
-                    {
-                        "serial_id": item.serial_id,
-                        "serial_number": serial_num,
-                        "ok": False,
-                        "error": "Thiếu tên Model máy. Vui lòng điền Model trước khi đẩy Base.",
-                    }
-                )
+                item_plans.append({
+                    "idx": idx,
+                    "item": item,
+                    "serial_num": serial_num,
+                    "invalid_error": "Thiếu tên Model máy. Vui lòng điền Model trước khi đẩy Base.",
+                })
                 continue
 
+            if item.remember_split_rule:
+                mk = _normalize_model_key(model_name)
+                if mk:
+                    unique_rules[mk] = (model_name, bool(item.is_split))
+
             dt_meta = _format_entry_date_meta(row.get("created_at"))
-            prefix = dt_meta["entry_date_prefix"]  # DDMMYY từ created_at
+            prefix = dt_meta["entry_date_prefix"]
             counter_date = (item.counter_date if item.counter_date is not None else "0").strip()
 
-            if item.remember_split_rule:
-                _upsert_model_rule(model_name, item.is_split, actor)
-
-            # Danh sách thẻ cần tạo trên Base cho serial này
             if item.is_split:
                 parts_to_create = [
                     ("head", f"{prefix} {model_name} ( Đầu phun )"),
                     ("body", f"{prefix} {model_name} ( Cơ máy )"),
                 ]
             else:
-                parts_to_create = [
-                    ("full", f"{prefix} {model_name}"),
-                ]
+                parts_to_create = [("full", f"{prefix} {model_name}")]
 
             existing_parts = existing_sync_map.get(item.serial_id, {})
-            item_ok = True
-            created_cards: List[Dict[str, Any]] = []
-            item_errors: List[str] = []
-            item_warnings: List[str] = []
-            created_any = False
             already_parts: List[Dict[str, Any]] = []
+            skipped_cards: List[Dict[str, Any]] = []
+            item_api_tasks: List[Dict[str, Any]] = []
 
             for part_type, job_name in parts_to_create:
-                prev = existing_parts.get(part_type)
+                prev = existing_parts.get(part_type) or (
+                    next(iter(existing_parts.values())) if existing_parts else None
+                )
                 if prev and not force:
-                    # Đã đồng bộ trước đó → không tạo lại, ghi nhận để cảnh báo trên UI.
-                    already_parts.append(
-                        {
+                    already_parts.append({
+                        "part_type": part_type,
+                        "label": PART_TYPE_LABELS.get(part_type, part_type),
+                        "job_name": prev.get("base_job_name") or job_name,
+                        "base_job_id": prev.get("base_job_id") or "",
+                        "synced_at": _fmt_sync_time(prev.get("synced_at")),
+                        "synced_by": (prev.get("synced_by") or "").strip(),
+                    })
+                    skipped_cards.append({
+                        "part_type": part_type,
+                        "job_name": prev.get("base_job_name", job_name),
+                        "base_job_id": prev.get("base_job_id"),
+                        "skipped": True,
+                        "already_synced": True,
+                    })
+                else:
+                    task = {
+                        "part_type": part_type,
+                        "job_name": job_name,
+                        "prefix": prefix,
+                        "counter_date": counter_date,
+                        "serial_id": item.serial_id,
+                        "serial_num": serial_num,
+                        "batch_code": (item.batch_code or row.get("batch_code") or "").strip() or None,
+                        "payload": {
+                            "name": job_name,
+                            "title": job_name,
+                            "workflow_id": workflow_id,
+                            "serial_id": item.serial_id,
+                            "serial_number": serial_num,
+                            "Số serial:": serial_num,
+                            "counter_date": counter_date,
+                            "Bộ đếm": counter_date,
                             "part_type": part_type,
-                            "label": PART_TYPE_LABELS.get(part_type, part_type),
-                            "job_name": prev.get("base_job_name") or job_name,
-                            "base_job_id": prev.get("base_job_id") or "",
-                            "synced_at": _fmt_sync_time(prev.get("synced_at")),
-                            "synced_by": (prev.get("synced_by") or "").strip(),
-                        }
-                    )
-                    created_cards.append(
-                        {
-                            "part_type": part_type,
-                            "job_name": prev.get("base_job_name", job_name),
-                            "base_job_id": prev.get("base_job_id"),
-                            "skipped": True,
-                            "already_synced": True,
-                        }
-                    )
-                    continue
+                            "model_name": model_name,
+                            "batch_code": (item.batch_code or row.get("batch_code") or "").strip(),
+                            "created_by_name": actor,
+                            "creator_username": base_creator_username,
+                            "username": base_assignee_username,
+                        },
+                        "resp": None,
+                    }
+                    item_api_tasks.append(task)
+                    api_tasks.append(task)
 
-                base_payload = {
-                    "name": job_name,
-                    "title": job_name,
-                    "workflow_id": workflow_id,
+            item_plans.append({
+                "idx": idx,
+                "item": item,
+                "row": row,
+                "serial_num": serial_num,
+                "model_name": model_name,
+                "already_parts": already_parts,
+                "skipped_cards": skipped_cards,
+                "api_tasks": item_api_tasks,
+            })
+
+        # Lưu rule model duy nhất 1 lần cho mỗi model
+        for raw_model, split_flag in unique_rules.values():
+            _upsert_model_rule(raw_model, split_flag, actor)
+
+        # Bước 2: Gọi API Base song song (tối đa 6 luồng) dùng chung HTTP connection pool
+        fatal_event = threading.Event()
+        fatal_reason_holder: List[str] = []
+        ca_bundle: Any = certifi.where() if certifi is not None else True
+
+        if api_tasks:
+            limits = httpx.Limits(max_connections=8, max_keepalive_connections=8)
+            with httpx.Client(timeout=18, verify=ca_bundle, limits=limits) as shared_client:
+                def _run_one_task(t: Dict[str, Any]) -> None:
+                    if fatal_event.is_set():
+                        t["resp"] = {"ok": False, "error": "Dừng do lỗi cấu hình trước đó.", "aborted": True}
+                        return
+                    resp = _post_to_base_webhook(create_url, t["payload"], timeout=18, client=shared_client)
+                    t["resp"] = resp
+                    if not resp.get("ok") and resp.get("fatal"):
+                        if not fatal_reason_holder:
+                            fatal_reason_holder.append(str(resp.get("error") or "Lỗi cấu hình Base"))
+                        fatal_event.set()
+
+                with ThreadPoolExecutor(max_workers=6) as api_pool:
+                    list(api_pool.map(_run_one_task, api_tasks))
+
+        # Bước 3: Tổng hợp kết quả và gom các bản ghi cần ghi vào DB
+        results: List[Dict[str, Any]] = []
+        success_count = 0
+        failed_count = 0
+        skipped_count = 0
+        sync_rows_to_insert: List[Dict[str, Any]] = []
+        serials_to_verify_only: List[str] = []
+        serials_with_custom_patch: List[tuple[str, Dict[str, Any]]] = []
+
+        for plan in item_plans:
+            item: SyncBaseItemInput = plan["item"]
+            if plan.get("invalid_error"):
+                failed_count += 1
+                results.append({
                     "serial_id": item.serial_id,
-                    "serial_number": serial_num,
-                    "Số serial:": serial_num,
-                    "counter_date": counter_date,
-                    "Bộ đếm": counter_date,
-                    "part_type": part_type,
-                    "model_name": model_name,
-                    "batch_code": (item.batch_code or row.get("batch_code") or "").strip(),
-                    "created_by_name": actor,
-                    # Bắt buộc: extapi Workflow cần danh tính Base hợp lệ, thiếu sẽ trả "Invalid username".
-                    "creator_username": base_creator_username,
-                    "username": base_assignee_username,
-                }
+                    "serial_number": plan.get("serial_num", ""),
+                    "ok": False,
+                    "error": plan["invalid_error"],
+                })
+                continue
 
-                resp = _post_to_base_webhook(create_url, base_payload)
+            row = plan["row"]
+            serial_num = plan["serial_num"]
+            model_name = plan["model_name"]
+            already_parts = plan["already_parts"]
+            created_cards = list(plan["skipped_cards"])
+            item_errors: List[str] = []
+            item_ok = True
+            created_any = False
+
+            for t in plan["api_tasks"]:
+                resp = t.get("resp") or {"ok": False, "error": "Không có phản hồi từ Base"}
                 if not resp.get("ok"):
                     item_ok = False
-                    item_errors.append(f"[{part_type}] {resp.get('error', 'Lỗi gọi API Base')}")
-                    if resp.get("fatal"):
-                        # Lỗi cấu hình (username/scope/quyền): dừng cả lô, không thử các máy còn lại.
-                        abort_reason = str(resp.get("error"))
-                        failed_count += 1
-                        results.append(
-                            {
-                                "serial_id": item.serial_id,
-                                "serial_number": serial_num,
-                                "ok": False,
-                                "cards": created_cards,
-                                "error": "; ".join(item_errors),
-                                "already_parts": already_parts,
-                            }
-                        )
-                        remaining = max(0, len(body.items) - len(results))
-                        logger.error(
-                            f"❌ [INVENTORY-BASE] Dừng cả lô do lỗi cấu hình: {abort_reason} "
-                            f"(còn {remaining} máy chưa xử lý)"
-                        )
-                        return {
-                            "success_count": success_count,
-                            "failed_count": failed_count + remaining,
-                            "skipped_count": skipped_count,
-                            "results": results,
-                            "config_error": abort_reason,
-                        }
+                    item_errors.append(f"[{t['part_type']}] {resp.get('error', 'Lỗi gọi API Base')}")
                     continue
 
                 created_any = True
                 base_job_id = _extract_base_job_id(resp.get("data"))
-                sync_row = {
+                sync_rows_to_insert.append({
                     "serial_id": item.serial_id,
                     "serial_number": serial_num,
-                    "part_type": part_type,
+                    "part_type": t["part_type"],
                     "base_workflow_id": workflow_id,
                     "base_job_id": base_job_id,
-                    "base_job_name": job_name,
-                    "entry_date_prefix": prefix,
-                    "counter_date": counter_date,
+                    "base_job_name": t["job_name"],
+                    "entry_date_prefix": t["prefix"],
+                    "counter_date": t["counter_date"],
                     "base_stage": "Tiếp Nhận Thiết Bị",
                     "is_base_done": False,
                     "is_base_failed": False,
                     "kanban_confirmed": False,
-                    "batch_code": (item.batch_code or row.get("batch_code") or "").strip() or None,
+                    "batch_code": t["batch_code"],
                     "synced_by": actor,
                     "raw_base_response": resp.get("data") if isinstance(resp.get("data"), dict) else None,
-                }
-                # Thẻ ĐÃ được tạo trên Base tại đây → lỗi ghi DB không được làm hỏng cả lô,
-                # nếu không người dùng bấm lại sẽ tạo trùng thẻ.
-                try:
-                    _insert_sync_row(db, sync_row)
-                except Exception as exc:
-                    warn_msg = f"Đã tạo thẻ trên Base nhưng chưa ghi được inventory_base_sync: {exc}"
-                    logger.error(f"⚠️ [INVENTORY-BASE] {warn_msg}", exc_info=True)
-                    item_warnings.append(warn_msg)
-                created_cards.append(
-                    {
-                        "part_type": part_type,
-                        "job_name": job_name,
-                        "base_job_id": base_job_id,
-                        "skipped": False,
-                    }
-                )
+                })
+                created_cards.append({
+                    "part_type": t["part_type"],
+                    "job_name": t["job_name"],
+                    "base_job_id": base_job_id,
+                    "skipped": False,
+                })
 
             if item_ok and created_any:
-                serial_patch: Dict[str, Any] = {
-                    "status": "verified",
-                    "model_name": model_name,
-                }
-                if item.printer_id is not None:
-                    serial_patch["printer_id"] = item.printer_id
-                if item.batch_code is not None:
-                    serial_patch["batch_code"] = item.batch_code.strip() or None
-
-                db.table(TABLE_SERIALS).update(serial_patch).eq("id", item.serial_id).execute()
                 success_count += 1
-                results.append(
-                    {
-                        "serial_id": item.serial_id,
-                        "serial_number": serial_num,
-                        "ok": True,
-                        "cards": created_cards,
-                        "already_parts": already_parts,
-                        "warnings": item_warnings,
-                    }
-                )
+                if item.printer_id is not None or item.batch_code is not None or (row.get("model_name") or "").strip() != model_name:
+                    serial_patch: Dict[str, Any] = {"status": "verified", "model_name": model_name}
+                    if item.printer_id is not None:
+                        serial_patch["printer_id"] = item.printer_id
+                    if item.batch_code is not None:
+                        serial_patch["batch_code"] = item.batch_code.strip() or None
+                    serials_with_custom_patch.append((item.serial_id, serial_patch))
+                else:
+                    serials_to_verify_only.append(item.serial_id)
+
+                results.append({
+                    "serial_id": item.serial_id,
+                    "serial_number": serial_num,
+                    "ok": True,
+                    "cards": created_cards,
+                    "already_parts": already_parts,
+                    "warnings": [],
+                })
             elif item_ok:
-                # Toàn bộ thẻ của máy này đã đồng bộ trước đó và người dùng không chọn đẩy lại.
                 skipped_count += 1
                 if (row.get("status") or "").strip() != "verified":
-                    db.table(TABLE_SERIALS).update({"status": "verified"}).eq("id", item.serial_id).execute()
-                results.append(
-                    {
-                        "serial_id": item.serial_id,
-                        "serial_number": serial_num,
-                        "ok": True,
-                        "skipped": True,
-                        "already_synced": True,
-                        "cards": created_cards,
-                        "already_parts": already_parts,
-                        "message": "Đơn đã được đồng bộ Base trước đó, bỏ qua để tránh tạo thẻ trùng.",
-                        "warnings": item_warnings,
-                    }
-                )
+                    serials_to_verify_only.append(item.serial_id)
+                results.append({
+                    "serial_id": item.serial_id,
+                    "serial_number": serial_num,
+                    "ok": True,
+                    "skipped": True,
+                    "already_synced": True,
+                    "cards": created_cards,
+                    "already_parts": already_parts,
+                    "message": "Đơn đã được đồng bộ Base trước đó, bỏ qua để tránh tạo thẻ trùng.",
+                    "warnings": [],
+                })
             else:
                 failed_count += 1
-                results.append(
-                    {
-                        "serial_id": item.serial_id,
-                        "serial_number": serial_num,
-                        "ok": False,
-                        "cards": created_cards,
-                        "already_parts": already_parts,
-                        "error": "; ".join(item_errors),
-                        "warnings": item_warnings,
-                    }
-                )
+                results.append({
+                    "serial_id": item.serial_id,
+                    "serial_number": serial_num,
+                    "ok": False,
+                    "cards": created_cards,
+                    "already_parts": already_parts,
+                    "error": "; ".join(item_errors),
+                    "warnings": [],
+                })
+
+        # Bước 4: Bulk insert inventory_base_sync và bulk update inventory_serials
+        db_warnings: List[str] = []
+        if sync_rows_to_insert:
+            try:
+                db.table(TABLE_SYNC).insert(sync_rows_to_insert).execute()
+            except Exception:
+                for sr in sync_rows_to_insert:
+                    try:
+                        _insert_sync_row(db, sr)
+                    except Exception as exc:
+                        db_warnings.append(f"Đã tạo thẻ trên Base ({sr.get('serial_number')}) nhưng lỗi ghi DB: {exc}")
+
+        if serials_to_verify_only:
+            db.table(TABLE_SERIALS).update({"status": "verified"}).in_("id", serials_to_verify_only).execute()
+
+        if serials_with_custom_patch:
+            def _patch_one_serial(pair: tuple[str, Dict[str, Any]]) -> None:
+                db.table(TABLE_SERIALS).update(pair[1]).eq("id", pair[0]).execute()
+
+            with ThreadPoolExecutor(max_workers=6) as patch_pool:
+                list(patch_pool.map(_patch_one_serial, serials_with_custom_patch))
+
+        if db_warnings:
+            for r_item in results:
+                if r_item.get("ok"):
+                    r_item["warnings"] = db_warnings
+
         _invalidate_inventory_caches(counts=True, batches=True)
-        return {
+        out: Dict[str, Any] = {
             "success_count": success_count,
             "failed_count": failed_count,
             "skipped_count": skipped_count,
             "results": results,
         }
+        if fatal_reason_holder:
+            out["config_error"] = fatal_reason_holder[0]
+        return out
 
     summary = await asyncio.to_thread(_process_sync)
     if summary["success_count"] > 0:

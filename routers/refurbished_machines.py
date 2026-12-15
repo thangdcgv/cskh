@@ -364,8 +364,6 @@ async def list_refurbished_machines(
     limit: int = Query(default=300, ge=1, le=1000),
     user: dict = Depends(get_current_user),
 ):
-    if not _can_view_refurbished(user):
-        raise HTTPException(status_code=403, detail="Bạn không có quyền truy cập bảng Kỹ Thuật Định Mức.")
 
     stage_filter = (stage or "").strip().lower()
     if stage_filter and stage_filter not in ALLOWED_STAGES:
@@ -466,9 +464,10 @@ async def list_refurbished_machines(
         "items": filtered,
         "counts": counts,
         "permissions": {
-            "can_edit": _can_edit_refurbished(user),
-            "can_delete": _is_admin_user(user) or bool(can_access("reception_delete", user)),
-        },
+            "can_view": True,
+            "can_edit": bool(can_edit),
+            "can_delete": bool(can_delete),
+        }
     }
 
 @router.post("/sync-base")

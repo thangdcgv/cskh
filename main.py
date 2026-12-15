@@ -28,7 +28,6 @@ from routers import (
     reception,
     settings as settings_router,
     sync,
-    tickets,
     inventory,
     webhook,
     inventory_admin,
@@ -173,7 +172,6 @@ async def public_search_ticket(keyword: str):
 app.include_router(auth.router)
 app.include_router(reception.router)
 app.include_router(webhook.router)
-app.include_router(tickets.router)
 app.include_router(sync.router)
 app.include_router(settings_router.router)
 app.include_router(public_router)

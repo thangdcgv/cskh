@@ -10,7 +10,7 @@
 <script>
   (function () {
     try {
-      var savedTheme = localStorage.getItem('centerhub_theme') || 'dark';
+      var savedTheme = localStorage.getItem('centerhub_theme') || 'light';
       var htmlEl = document.documentElement;
       htmlEl.classList.remove('dark', 'light-theme', 'warm-theme');
       if (savedTheme === 'light') {

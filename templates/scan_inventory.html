@@ -746,6 +746,8 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
     const SHEETS_KEY = 'bts_printer_sheets_v4';
     const SETTINGS_KEY = 'bts_printer_settings_v4';
     const PRINTERS_CACHE_KEY = 'bts_printers_list_cache_v1';
+    const PRINTERS_CACHE_TS_KEY = 'bts_printers_list_cache_ts_v1';
+    const PRINTERS_CACHE_TTL_MS = 15 * 60 * 1000;
     const IDB_NAME = 'bts_exported_files_db';
     const IDB_STORE = 'files';
 
@@ -852,14 +854,38 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
         dl.innerHTML = options.join('');
     }
 
-    async function preloadPrintersInBackground() {
+    // --- Thay thế từ hàm preloadPrintersInBackground đến hết matchPrinterIdSync (dòng 515-561) ---
+    let printerExactCodeMap = new Map();
+    let printerFullNameMap = new Map();
+
+    function rebuildPrinterLookupMaps() {
+        printerExactCodeMap.clear();
+        printerFullNameMap.clear();
+        for (let i = 0; i < cachedPrinters.length; i++) {
+            const p = cachedPrinters[i];
+            const code = String(p.model_code || '').trim().toUpperCase();
+            const full = `${p.brand_name || ''} ${p.model_code || ''}`.trim().toUpperCase();
+            if (code && !printerExactCodeMap.has(code)) printerExactCodeMap.set(code, p.id);
+            if (full && !printerFullNameMap.has(full)) printerFullNameMap.set(full, p.id);
+        }
+    }
+
+    async function preloadPrintersInBackground(forceRefresh = false) {
+        let isCacheFresh = false;
         try {
             const localRaw = localStorage.getItem(PRINTERS_CACHE_KEY);
+            const cachedTs = Number(localStorage.getItem(PRINTERS_CACHE_TS_KEY) || 0);
             if (localRaw) {
                 cachedPrinters = JSON.parse(localRaw);
+                rebuildPrinterLookupMaps();
                 updateModelSuggestionsDatalist();
+                if (!forceRefresh && cachedPrinters.length > 0 && (Date.now() - cachedTs) < PRINTERS_CACHE_TTL_MS) {
+                    isCacheFresh = true;
+                }
             }
         } catch (e) {}
+
+        if (isCacheFresh) return;
 
         try {
             let all = [];
@@ -875,7 +901,9 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
             }
             if (all.length > 0) {
                 cachedPrinters = all;
+                rebuildPrinterLookupMaps();
                 localStorage.setItem(PRINTERS_CACHE_KEY, JSON.stringify(all));
+                localStorage.setItem(PRINTERS_CACHE_TS_KEY, String(Date.now()));
                 updateModelSuggestionsDatalist();
             }
         } catch (e) {}
@@ -885,18 +913,11 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
         const key = String(modelText || '').trim().toUpperCase();
         if (!key || !cachedPrinters.length) return 0;
 
-        const exact = cachedPrinters.find(p => String(p.model_code || '').toUpperCase() === key);
-        if (exact) return exact.id;
-
-        const fullExact = cachedPrinters.find(p =>
-            `${p.brand_name || ''} ${p.model_code || ''}`.trim().toUpperCase() === key
-        );
-        if (fullExact) return fullExact.id;
+        if (printerExactCodeMap.has(key)) return printerExactCodeMap.get(key);
+        if (printerFullNameMap.has(key)) return printerFullNameMap.get(key);
 
         const suffix = cachedPrinters.find(p => String(p.model_code || '').toUpperCase().endsWith(key));
-        if (suffix) return suffix.id;
-
-        return 0;
+        return suffix ? suffix.id : 0;
     }
 
     // ==========================================
@@ -1449,7 +1470,13 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
         document.getElementById('fs-video').srcObject = null;
 
         if (html5QrFallback) {
-            html5QrFallback.stop().catch(() => {}).finally(() => { html5QrFallback = null; });
+            const scannerInstance = html5QrFallback;
+            html5QrFallback = null;
+            scannerInstance.stop()
+                .catch(() => {})
+                .finally(() => {
+                    try { scannerInstance.clear(); } catch (e) {}
+                });
         }
         document.getElementById('fullscreen-scanner').classList.remove('open');
     };
@@ -1638,17 +1665,24 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
     // ==========================================
     // SERVER TAB & SETTINGS
     // ==========================================
+    let srvAbortCtrl = null;
     window.loadServerHistory = async function(page) {
         const tbody = document.getElementById('srv-tbody');
         const batch = document.getElementById('srv-batch-filter').value.trim();
         const q = document.getElementById('srv-serial-filter').value.trim();
+
+        if (srvAbortCtrl) srvAbortCtrl.abort();
+        srvAbortCtrl = new AbortController();
+
         tbody.innerHTML = '<tr><td colspan="3" class="text-center py-3 text-muted">Đang tải...</td></tr>';
         try {
             let url = `/api/inventory/history?page=${page}&page_size=20`;
             if (batch) url += `&batch_code=${encodeURIComponent(batch)}`;
             if (q) url += `&serial_search=${encodeURIComponent(q)}`;
-            const res = await fetch(url);
+            const res = await fetch(url, { signal: srvAbortCtrl.signal });
             const json = await res.json();
+            if (!res.ok) throw new Error(json.detail || 'Lỗi tải dữ liệu');
+
             const list = json.data || [];
             const pg = json.pagination || { page: 1, total_pages: 1 };
             tbody.innerHTML = list.length ? list.map(r => `
@@ -1666,7 +1700,10 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
                 <span class="small text-muted">Trang ${pg.page}/${pg.total_pages}</span>
                 <button class="btn btn-sm btn-outline-secondary" ${pg.page >= pg.total_pages ? 'disabled' : ''} onclick="loadServerHistory(${pg.page + 1})">&raquo;</button>
             `;
-        } catch (e) {}
+        } catch (e) {
+            if (e.name === 'AbortError') return;
+            tbody.innerHTML = `<tr><td colspan="3" class="text-center py-3 text-danger">${esc(e.message || 'Lỗi kết nối server')}</td></tr>`;
+        }
     };
     window.debounceSrvSearch = () => { clearTimeout(srvSearchTimer); srvSearchTimer = setTimeout(() => loadServerHistory(1), 350); };
 
@@ -1693,7 +1730,10 @@ body.left-hand-mode .bts-fab { right: auto; left: 20px; }
         const d = new Date(v);
         return `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
     }
-    function esc(s) { const d = document.createElement('div'); d.textContent = String(s ?? ''); return d.innerHTML; }
+    const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    function esc(s) {
+        return String(s ?? '').replace(/[&<>"']/g, ch => ESC_MAP[ch]);
+    }
     let toastT = null;
     function showToast(msg, type = 'success') {
         const el = document.getElementById('bts-toast');

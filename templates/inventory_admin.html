@@ -7,6 +7,18 @@
 <style>
   .inv-admin-scope {
     /* Kế thừa trực tiếp bộ biến gốc của base.html (mặc định là Dark Mode :root) */
+    --primary-accent: var(--primary-light);
+    --alert-warn-bg: rgba(251, 191, 36, 0.16);
+    --alert-warn-border: #f59e0b;
+    --alert-warn-text: #fde68a;
+    --alert-err-bg: rgba(248, 113, 113, 0.16);
+    --alert-err-border: #ef4444;
+    --alert-err-text: #fecaca;
+    --alert-ok-bg: rgba(52, 211, 153, 0.16);
+    --alert-ok-text: #6ee7b7;
+    --alert-info-bg: rgba(56, 189, 248, 0.16);
+    --alert-info-text: #7dd3fc;
+
     --bg-subtle: rgba(15, 23, 42, 0.65);
     --bg-input: rgba(10, 15, 29, 0.65);
     --modal-bg: #111827;
@@ -32,11 +44,23 @@
     font-size: 14px;
     line-height: 1.45;
     min-height: calc(100vh - var(--top-header-height) - var(--bottom-nav-height) - 24px);
-    padding-bottom: 76px;
+    padding-bottom: 132px;
   }
 
   /* Chế độ Sáng (html.light-theme trong base.html) */
   html.light-theme .inv-admin-scope {
+    --primary-accent: var(--primary);
+    --alert-warn-bg: #fef3c7;
+    --alert-warn-border: #f59e0b;
+    --alert-warn-text: #92400e;
+    --alert-err-bg: #fee2e2;
+    --alert-err-border: #ef4444;
+    --alert-err-text: #991b1b;
+    --alert-ok-bg: #d1fae5;
+    --alert-ok-text: #065f46;
+    --alert-info-bg: #e0f2fe;
+    --alert-info-text: #075985;
+
     --bg-subtle: var(--subtle-surface);
     --bg-input: var(--card-surface);
     --modal-bg: var(--card-surface);
@@ -54,6 +78,18 @@
 
   /* Chế độ Dịu mắt (html.warm-theme trong base.html) */
   html.warm-theme .inv-admin-scope {
+    --primary-accent: var(--primary);
+    --alert-warn-bg: #fef3c7;
+    --alert-warn-border: #f59e0b;
+    --alert-warn-text: #92400e;
+    --alert-err-bg: #fee2e2;
+    --alert-err-border: #ef4444;
+    --alert-err-text: #991b1b;
+    --alert-ok-bg: #d1fae5;
+    --alert-ok-text: #065f46;
+    --alert-info-bg: #e0f2fe;
+    --alert-info-text: #075985;
+
     --bg-subtle: var(--subtle-surface);
     --bg-input: var(--card-surface);
     --modal-bg: var(--card-surface);
@@ -105,19 +141,21 @@
   }
 
   .inv-admin-scope .brand-badge {
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    background: linear-gradient(180deg, #fff537 0%, #f0d000 100%);
-    border: 1.5px solid #ca8a04;
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    background: var(--primary-soft);
+    border: 1px solid rgba(2, 132, 199, 0.25);
+    color: var(--primary);
     display: flex;
     align-items: center;
     justify-content: center;
-    font-weight: 900;
-    font-style: italic;
-    color: #dc2626;
-    font-size: 15px;
     flex-shrink: 0;
+  }
+
+  .inv-admin-scope .brand-badge svg {
+    width: 20px;
+    height: 20px;
   }
 
   .inv-admin-scope .brand-title {
@@ -241,6 +279,10 @@
     font-size: 12.5px;
   }
 
+  .inv-admin-scope .config-banner.is-hidden {
+    display: none;
+  }
+
   /* ===== STATUS TABS ===== */
   .inv-admin-scope .tabs-bar {
     display: grid;
@@ -283,13 +325,13 @@
   }
 
   .inv-admin-scope .tab-btn.active {
-    border-color: var(--primary-light);
+    border-color: var(--primary-accent);
     background: var(--primary-soft);
   }
 
   .inv-admin-scope .tab-btn.active .tab-label,
   .inv-admin-scope .tab-btn.active .tab-count {
-    color: var(--primary-light);
+    color: var(--primary-accent);
   }
 
   /* ===== FILTER BAR ===== */
@@ -312,7 +354,7 @@
 
   @media (min-width: 768px) {
     .inv-admin-scope .filter-grid {
-      grid-template-columns: 2fr 1.2fr 1fr 1fr 1fr auto;
+      grid-template-columns: 1.7fr 1.1fr 1.1fr 0.95fr 0.95fr 1fr auto;
       align-items: center;
     }
   }
@@ -350,7 +392,7 @@
 
   .inv-admin-scope .input:focus,
   .inv-admin-scope .select:focus {
-    border-color: var(--primary-light);
+    border-color: var(--primary-accent);
     box-shadow: 0 0 0 3px var(--primary-glow);
   }
 
@@ -408,7 +450,7 @@
   }
 
   .inv-admin-scope .item-card.selected {
-    border-color: var(--primary-light);
+    border-color: var(--primary-accent);
     background: var(--primary-soft);
   }
 
@@ -458,7 +500,7 @@
   }
 
   .inv-admin-scope .pill-pending { background: var(--warning-soft); color: var(--warning); }
-  .inv-admin-scope .pill-verified { background: var(--primary-soft); color: var(--primary-light); }
+  .inv-admin-scope .pill-verified { background: var(--primary-soft); color: var(--primary-accent); }
   .inv-admin-scope .pill-completed { background: var(--success-soft); color: var(--success); }
   .inv-admin-scope .pill-rejected { background: var(--danger-soft); color: var(--danger); }
   .inv-admin-scope .pill-batch { background: var(--bg-subtle); color: var(--text-sub); border: 1px solid var(--border); }
@@ -466,15 +508,23 @@
 
   .inv-admin-scope .item-fields {
     display: grid;
-    grid-template-columns: 1fr;
+    grid-template-columns: 1fr 1.35fr;
     gap: 8px;
     margin-top: 8px;
+  }
+
+  .inv-admin-scope .item-fields > .field-group:first-child {
+    grid-column: 1 / -1;
   }
 
   @media (min-width: 768px) {
     .inv-admin-scope .item-fields {
       grid-template-columns: 2fr 1.1fr 1.3fr;
       align-items: end;
+    }
+
+    .inv-admin-scope .item-fields > .field-group:first-child {
+      grid-column: auto;
     }
   }
 
@@ -540,7 +590,7 @@
   }
 
   .inv-admin-scope .part-head { background: var(--danger-soft); color: var(--danger); }
-  .inv-admin-scope .part-body { background: var(--primary-soft); color: var(--primary-light); }
+  .inv-admin-scope .part-body { background: var(--primary-soft); color: var(--primary-accent); }
   .inv-admin-scope .part-full { background: var(--success-soft); color: var(--success); }
 
   .inv-admin-scope .item-footer {
@@ -554,17 +604,31 @@
     flex-wrap: wrap;
   }
 
+  @media (max-width: 639px) {
+    .inv-admin-scope .item-footer {
+      flex-wrap: nowrap;
+    }
+
+    .inv-admin-scope .item-footer > div:last-child {
+      flex: 1;
+      justify-content: flex-end;
+    }
+
+    .inv-admin-scope .item-footer .btn-primary {
+      min-height: 36px;
+      padding: 6px 12px;
+    }
+  }
+
   /* ===== STICKY BOTTOM BULK BAR ===== */
   .inv-admin-scope .bulk-bar {
     position: fixed;
-    bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom) + 6px);
-    left: 12px;
-    right: 12px;
-    z-index: 95;
-    background: var(--glass-bg);
-    backdrop-filter: var(--glass-blur);
-    -webkit-backdrop-filter: var(--glass-blur);
-    border: 1px solid var(--border);
+    bottom: calc(var(--bottom-nav-height, 62px) + env(safe-area-inset-bottom, 0px) + 8px);
+    left: 10px;
+    right: 10px;
+    z-index: 990;
+    background: var(--modal-bg);
+    border: 1.5px solid var(--primary-accent);
     border-radius: var(--radius);
     color: var(--text-main);
     padding: 10px 12px;
@@ -589,7 +653,7 @@
   .inv-admin-scope .bulk-count {
     font-size: 13px;
     font-weight: 800;
-    color: var(--primary-light);
+    color: var(--primary-accent);
   }
 
   .inv-admin-scope .bulk-actions {
@@ -603,7 +667,7 @@
   .inv-admin-scope .modal-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 110;
+    z-index: 1050;
     background: rgba(15, 23, 42, 0.65);
     backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
@@ -630,16 +694,17 @@
     color: var(--text-main);
     width: 100%;
     max-width: 540px;
-    max-height: 88vh;
+    max-height: 88dvh;
     overflow-y: auto;
     border-radius: 16px 16px 0 0;
-    padding: 16px;
+    padding: 16px 16px calc(20px + var(--bottom-nav-height, 62px) + env(safe-area-inset-bottom, 0px)) 16px;
     box-shadow: var(--shadow-md);
   }
 
   @media (min-width: 640px) {
     .inv-admin-scope .modal-panel {
       border-radius: var(--radius);
+      padding: 16px;
     }
   }
 
@@ -682,7 +747,7 @@
     left: 12px;
     max-width: 420px;
     margin: 0 auto;
-    z-index: 120;
+    z-index: 1100;
     background: #0f172a;
     border: 1px solid rgba(255, 255, 255, 0.12);
     color: #f8fafc;
@@ -745,7 +810,13 @@
   <div class="module-header">
     <div class="module-header-inner">
       <div class="brand">
-        <div class="brand-badge">DT</div>
+        <div class="brand-badge" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
+            <path d="m3.3 7 8.7 5 8.7-5"/>
+            <path d="M12 22V12"/>
+          </svg>
+        </div>
         <div>
           <h1 class="brand-title">Quản Lý Nhập Kho</h1>
           <p class="brand-sub">
@@ -767,7 +838,7 @@
 
   <div class="inv-container">
     <!-- CẢNH BÁO NẾU CHƯA CÓ URL API TẠO CỦA BASE -->
-    <div id="configBanner" class="config-banner" style="display: {% if has_base_create_url and has_base_username %}none{% else %}flex{% endif %};">
+    <div id="configBanner" class="config-banner{% if has_base_create_url and has_base_username %} is-hidden{% endif %}">
       <div>
         {% if not has_base_username %}
         <strong>Thiếu username Base:</strong> Tài khoản của bạn chưa gắn <code>base_username</code> và hệ thống chưa có username mặc định. Vui lòng gắn username Base cho tài khoản hoặc nhập username dự phòng trong <strong>Cấu hình Base</strong>.
@@ -812,6 +883,12 @@
         >
         <select id="filterBatch" class="select" onchange="reloadItems(1)">
           <option value="">Tất cả mã lô (Batch)</option>
+        </select>
+        <select id="filterScanner" class="select" data-actor="{{ actor_name }}" onchange="reloadItems(1)">
+          <option value="">Tất cả người quét</option>
+          {% if actor_name %}
+          <option value="{{ actor_name }}">{{ actor_name }} (Tôi)</option>
+          {% endif %}
         </select>
         <div class="filter-row-2">
           <input type="date" id="filterDateFrom" class="input" title="Từ ngày nhập" onchange="reloadItems(1)">
@@ -1002,12 +1079,24 @@
     precheckMap: {},
     precheckBatches: [],
     hasSyncedTarget: false,
+    hasMissingModel: false,
     debounceTimer: null,
     activeAbortController: null
   };
 
+  const CURRENT_ACTOR_NAME = (document.getElementById('filterScanner')?.dataset.actor || '').trim();
   const CATALOG_CACHE_KEY = 'dt_inv_printer_catalog_v1';
   const CATALOG_CACHE_TTL_MS = 5 * 60 * 1000;
+  const ITEMS_CACHE_PREFIX = 'dt_inv_items_swr_v1_';
+
+  function _clearItemsCache() {
+    try {
+      for (let i = sessionStorage.length - 1; i >= 0; i--) {
+        const k = sessionStorage.key(i);
+        if (k && k.startsWith(ITEMS_CACHE_PREFIX)) sessionStorage.removeItem(k);
+      }
+    } catch (_) {}
+  }
 
   function showToast(msg, isError = false) {
     const el = document.getElementById('toast');
@@ -1116,8 +1205,10 @@
   }
 
   function resetFilters() {
+    STATE.selectedIds.clear(); updateBulkBar();
     document.getElementById('filterSearch').value = '';
     document.getElementById('filterBatch').value = '';
+    document.getElementById('filterScanner').value = '';
     document.getElementById('filterDateFrom').value = '';
     document.getElementById('filterDateTo').value = '';
     document.getElementById('filterSource').value = '';
@@ -1130,6 +1221,85 @@
     if (next >= 1 && next <= totalPages) {
       reloadItems(next);
     }
+  }
+
+  function _applyItemsResponseData(data) {
+    const counts = data.counts || {};
+    ['pending', 'verified', 'completed', 'rejected'].forEach(k => {
+      const el = document.getElementById('cnt-' + k);
+      if (el) el.textContent = counts[k] ?? 0;
+    });
+    const batchSel = document.getElementById('filterBatch');
+    const currentBatch = batchSel.value;
+    const bFrag = document.createDocumentFragment();
+    const bDefault = document.createElement('option');
+    bDefault.value = '';
+    bDefault.textContent = 'Tất cả mã lô (Batch)';
+    bFrag.appendChild(bDefault);
+    (Array.isArray(data.batch_codes) ? data.batch_codes : []).forEach(bc => {
+      const opt = document.createElement('option');
+      opt.value = bc;
+      opt.textContent = bc;
+      if (bc === currentBatch) opt.selected = true;
+      bFrag.appendChild(opt);
+    });
+    if (currentBatch && !(data.batch_codes || []).includes(currentBatch)) {
+      const opt = document.createElement('option');
+      opt.value = currentBatch;
+      opt.textContent = currentBatch;
+      opt.selected = true;
+      bFrag.appendChild(opt);
+    }
+    batchSel.innerHTML = '';
+    batchSel.appendChild(bFrag);
+    const scannerSel = document.getElementById('filterScanner');
+    const currentScanner = scannerSel.value;
+    const sFrag = document.createDocumentFragment();
+    const sDefault = document.createElement('option');
+    sDefault.value = '';
+    sDefault.textContent = 'Tất cả người quét';
+    sFrag.appendChild(sDefault);
+
+    const rawScanners = Array.isArray(data.scanner_names) ? [...data.scanner_names] : [];
+    const orderedScanners = [];
+    if (CURRENT_ACTOR_NAME) {
+      orderedScanners.push(CURRENT_ACTOR_NAME);
+    }
+    rawScanners.forEach(name => {
+      if (name && name !== CURRENT_ACTOR_NAME) orderedScanners.push(name);
+    });
+    orderedScanners.forEach(name => {
+      const opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = (CURRENT_ACTOR_NAME && name === CURRENT_ACTOR_NAME)
+        ? `${name} (Tôi)`
+        : name;
+      if (name === currentScanner) opt.selected = true;
+      sFrag.appendChild(opt);
+    });
+    scannerSel.innerHTML = '';
+    scannerSel.appendChild(sFrag);
+
+    STATE.items = data.items || [];
+    STATE.total = data.total || 0;
+
+    STATE.items.forEach(item => {
+      if (!STATE.edits[item.id] || !STATE.edits[item.id].dirty) {
+        const savedCounter = (item.sync_records && item.sync_records[0] && item.sync_records[0].counter_date != null)
+          ? String(item.sync_records[0].counter_date)
+          : (item.default_counter_date != null ? String(item.default_counter_date) : '0');
+        STATE.edits[item.id] = {
+          model_name: item.model_name || '',
+          printer_id: item.printer_id ?? null,
+          batch_code: item.batch_code || '',
+          is_split: Boolean(item.default_is_split),
+          counter_date: savedCounter,
+          dirty: false
+        };
+      }
+    });
+
+    renderItems();
   }
 
   async function reloadItems(page = 1) {
@@ -1147,14 +1317,25 @@
     });
     const q = document.getElementById('filterSearch').value.trim();
     const batch = document.getElementById('filterBatch').value;
+    const scanner = document.getElementById('filterScanner').value;
     const dFrom = document.getElementById('filterDateFrom').value;
     const dTo = document.getElementById('filterDateTo').value;
     const src = document.getElementById('filterSource').value;
     if (q) params.set('q', q);
     if (batch) params.set('batch_code', batch);
+    if (scanner) params.set('created_by_name', scanner);
     if (dFrom) params.set('date_from', dFrom);
     if (dTo) params.set('date_to', dTo);
     if (src) params.set('scan_source', src);
+
+    const cacheKey = ITEMS_CACHE_PREFIX + params.toString();
+    try {
+      const cachedRaw = sessionStorage.getItem(cacheKey);
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw);
+        if (cached && cached.ok) _applyItemsResponseData(cached);
+      }
+    } catch (_) {}
 
     try {
       const res = await fetch('/api/inventory-admin/items?' + params.toString(), {
@@ -1165,47 +1346,10 @@
         showToast(data.detail || 'Lỗi tải dữ liệu kho', true);
         return;
       }
-
-      const counts = data.counts || {};
-      ['pending', 'verified', 'completed', 'rejected'].forEach(k => {
-        const el = document.getElementById('cnt-' + k);
-        if (el) el.textContent = counts[k] ?? 0;
-      });
-
-      const batchSel = document.getElementById('filterBatch');
-      const currentBatch = batchSel.value;
-      const frag = document.createDocumentFragment();
-      const defaultOpt = document.createElement('option');
-      defaultOpt.value = '';
-      defaultOpt.textContent = 'Tất cả mã lô (Batch)';
-      frag.appendChild(defaultOpt);
-      (data.batch_codes || []).forEach(bc => {
-        const opt = document.createElement('option');
-        opt.value = bc;
-        opt.textContent = bc;
-        if (bc === currentBatch) opt.selected = true;
-        frag.appendChild(opt);
-      });
-      batchSel.innerHTML = '';
-      batchSel.appendChild(frag);
-
-      STATE.items = data.items || [];
-      STATE.total = data.total || 0;
-
-      STATE.items.forEach(item => {
-        if (!STATE.edits[item.id]) {
-          STATE.edits[item.id] = {
-            model_name: item.model_name || '',
-            printer_id: item.printer_id ?? null,
-            batch_code: item.batch_code || '',
-            is_split: Boolean(item.default_is_split),
-            counter_date: item.default_counter_date || '',
-            dirty: false
-          };
-        }
-      });
-
-      renderItems();
+      try {
+        sessionStorage.setItem(cacheKey, JSON.stringify(data));
+      } catch (_) {}
+      _applyItemsResponseData(data);
     } catch (err) {
       if (err && err.name === 'AbortError') return;
       showToast('Mất kết nối máy chủ khi tải dữ liệu.', true);
@@ -1231,7 +1375,7 @@
         const when = fmtDateTime(sr.synced_at);
         const who = (sr.synced_by || '').trim();
         const syncMeta = when
-          ? `<span style="color:#b45309; font-size:11px;">• Đã đẩy Base: ${escapeHtml(when)}${who ? ' bởi ' + escapeHtml(who) : ''}</span>`
+          ? `<span style="color:var(--warning); font-size:11px;">• Đã đẩy Base: ${escapeHtml(when)}${who ? ' bởi ' + escapeHtml(who) : ''}</span>`
           : '';
         return `
           <div class="preview-tag">
@@ -1282,7 +1426,7 @@
     container.innerHTML = STATE.items.map(item => {
       const ed = STATE.edits[item.id];
       const isChecked = STATE.selectedIds.has(item.id);
-      const isLocked = item.status === 'verified' || item.status === 'completed';
+      const isLocked = item.status === 'verified';
 
       return `
         <article class="item-card ${isChecked ? 'selected' : ''}" id="card-${item.id}">
@@ -1316,19 +1460,20 @@
                 list="printerModelSuggestions"
                 value="${escapeHtml(ed.model_name)}"
                 placeholder="Nhập tên model máy..."
-                ${isLocked ? 'readonly style="background:#f8fafc;"' : ''}
+                ${isLocked ? 'readonly style="background:var(--bg-subtle); opacity:0.75;"' : ''}
                 oninput="onModelInput('${item.id}', this.value)"
               >
             </div>
 
             <div class="field-group">
-              <label>Counter (mặc định 0)</label>
+              <label>Counter (tùy chọn, mặc định 0)</label>
               <input
                 type="text"
+                inputmode="numeric"
                 class="input"
-                value="0"
-                placeholder="DDMMYY"
-                ${isLocked ? 'readonly style="background:#f8fafc;"' : ''}
+                value="${escapeHtml(ed.counter_date ?? '0')}"
+                placeholder="VD: 0 hoặc số counter máy"
+                ${isLocked ? 'readonly style="background:var(--bg-subtle); opacity:0.75;"' : ''}
                 oninput="onCounterInput('${item.id}', this.value)"
               >
             </div>
@@ -1371,6 +1516,8 @@
             <div style="display:flex; gap:6px; flex-wrap:wrap; margin-left:auto;">
               ${item.status === 'pending' ? `
                 <button type="button" class="btn btn-sm btn-danger-outline" onclick="changeSingleStatus('${item.id}', 'rejected')">Từ chối</button>
+              ` : ''}
+              ${(item.status === 'pending' || item.status === 'completed') ? `
                 <button type="button" class="btn btn-sm btn-primary" onclick="syncSingleItem('${item.id}')">Đẩy Base →</button>
               ` : ''}
             </div>
@@ -1469,6 +1616,7 @@
         return;
       }
       ed.dirty = false;
+      _clearItemsCache();
       if (ed.model_name.trim()) {
         STATE.rulesMap[ed.model_name.trim().toLowerCase()] = ed.is_split;
       }
@@ -1512,6 +1660,7 @@
         showToast(data.detail || 'Thao tác thất bại', true);
         return;
       }
+      _clearItemsCache();
       STATE.selectedIds.delete(id);
       delete STATE.edits[id];
       STATE.items = STATE.items.filter(x => x.id !== id);
@@ -1556,7 +1705,8 @@
     document.getElementById('selectedCount').textContent = cnt;
     bar.classList.toggle('visible', cnt > 0);
 
-    document.getElementById('btnBulkSyncBase').style.display = STATE.status === 'pending' ? 'inline-flex' : 'none';
+    document.getElementById('btnBulkSyncBase').style.display =
+      (STATE.status === 'pending' || STATE.status === 'completed') ? 'inline-flex' : 'none';
     document.getElementById('btnBulkReject').style.display = STATE.status === 'pending' ? 'inline-flex' : 'none';
     document.getElementById('btnBulkRestore').style.display = STATE.status === 'rejected' ? 'inline-flex' : 'none';
   }
@@ -1618,6 +1768,7 @@
           if (batchVal) it.batch_code = batchVal;
         }
       });
+      _clearItemsCache();
       closeModal('bulkEditModal');
       renderItems();
       showToast(`Đã cập nhật ${data.updated_count} máy.`);
@@ -1648,6 +1799,7 @@
       });
       STATE.items = STATE.items.filter(x => !idSet.has(x.id));
       STATE.total = Math.max(0, STATE.total - ids.length);
+      _clearItemsCache();
       _adjustTabCounters(prevStatus, newStatus, ids.length);
       updateBulkBar();
       renderItems();
@@ -1676,16 +1828,132 @@
 
     if (targetItems.length === 0) return;
 
-    document.getElementById('syncModalTitle').textContent = 'Đang kiểm tra trạng thái đồng bộ...';
-    document.getElementById('syncModalBody').innerHTML =
-      '<div class="empty-state">Đang đối chiếu lịch sử đẩy Base của các máy đã chọn...</div>';
-    document.getElementById('syncModalFooter').innerHTML =
-      '<button type="button" class="btn" onclick="closeModal(\'syncModal\')">Hủy</button>';
-    openModal('syncModal');
-
     STATE.precheckMap = {};
     STATE.precheckBatches = [];
     STATE.hasSyncedTarget = false;
+
+    targetItems.forEach(item => {
+      const recs = Array.isArray(item.sync_records) ? item.sync_records : [];
+      if (recs.length > 0) {
+        STATE.precheckMap[String(item.id)] = {
+          synced: true,
+          parts: recs.map(sr => ({
+            label: sr.part_type === 'head' ? 'Đầu phun' : (sr.part_type === 'body' ? 'Cơ máy' : 'Nguyên chiếc')
+          })),
+          synced_at: fmtDateTime(recs[0].synced_at),
+          synced_by: recs[0].synced_by || ''
+        };
+      } else if (item.status === 'verified') {
+        STATE.precheckMap[String(item.id)] = { synced: false, status_verified: true };
+      }
+    });
+
+    const _paintModalContent = () => {
+      let totalCards = 0;
+      let syncedCount = 0;
+      const missingModels = [];
+
+      const previewRowsHtml = targetItems.map(item => {
+        const ed = STATE.edits[item.id] || {};
+        const model = (ed.model_name || item.model_name || '').trim();
+        if (!model) missingModels.push(item.serial_number);
+        totalCards += ed.is_split ? 2 : 1;
+
+        const pk = STATE.precheckMap[String(item.id)] || {};
+        let statusHtml = '';
+        if (pk.synced) {
+          syncedCount += 1;
+          const parts = (pk.parts || []).map(p => p.label).join(' + ');
+          statusHtml = `
+            <div style="margin-top:4px; padding:4px 7px; border-radius:6px; background:var(--alert-warn-bg); color:var(--alert-warn-text); font-size:11.5px;">
+              ⚠ <b>ĐÃ ĐỒNG BỘ TRƯỚC ĐÓ</b>${parts ? ` (${escapeHtml(parts)})` : ''}
+              ${pk.synced_at ? ` • ${escapeHtml(pk.synced_at)}` : ''}${pk.synced_by ? ` • bởi ${escapeHtml(pk.synced_by)}` : ''}
+            </div>`;
+        } else if (pk.status_verified) {
+          statusHtml = `
+            <div style="margin-top:4px; padding:4px 7px; border-radius:6px; background:var(--alert-warn-bg); color:var(--alert-warn-text); font-size:11.5px;">
+              ⚠ Máy đang ở trạng thái <b>Đã đẩy Base</b> nhưng chưa có bản ghi đối chiếu — kiểm tra Base trước khi đẩy lại.
+            </div>`;
+        } else {
+          statusHtml = '<div style="margin-top:4px; font-size:11.5px; color:var(--success);">✓ Chưa đẩy Base lần nào</div>';
+        }
+
+        return `
+          <div style="padding:7px 9px; border:1px solid ${pk.synced ? 'var(--alert-warn-border)' : 'var(--border)'}; border-radius:8px; background:${pk.synced ? 'var(--alert-warn-bg)' : 'var(--bg-subtle)'};">
+            <div style="font-weight:700; font-size:12.5px;">
+              ${escapeHtml(item.serial_number)} — ${model ? escapeHtml(model) : '<span style="color:var(--danger);">Thiếu Model!</span>'}
+            </div>
+            <div style="font-size:11.5px; color:var(--text-sub); margin-top:2px;">
+              ${ed.is_split
+                ? `Tạo 2 thẻ: <b>${escapeHtml(item.entry_date_prefix)} ${escapeHtml(model)} ( Đầu phun )</b> &amp; <b>( Cơ máy )</b>`
+                : `Tạo 1 thẻ: <b>${escapeHtml(item.entry_date_prefix)} ${escapeHtml(model)}</b>`}
+              ${(ed.counter_date !== null && String(ed.counter_date).trim() !== '')
+                ? ` • Counter: <b>${escapeHtml(String(ed.counter_date).trim())}</b>`
+                : ''}
+            </div>
+            ${statusHtml}
+          </div>
+        `;
+      }).join('');
+
+      STATE.hasSyncedTarget = syncedCount > 0;
+      STATE.hasMissingModel = missingModels.length > 0;
+
+      const batchWarnHtml = (STATE.precheckBatches || [])
+        .filter(b => Number(b.synced) > 0)
+        .map(b => `
+          <div style="background:var(--alert-warn-bg); border:1px solid var(--alert-warn-border); color:var(--alert-warn-text); padding:7px 9px; border-radius:8px; font-size:12px;">
+            Lô <b>${escapeHtml(b.batch_code)}</b>: <b>${b.synced}/${b.total}</b> máy đã đẩy Base
+            ${b.last_synced_at ? `• lần cuối ${escapeHtml(b.last_synced_at)}` : ''}${b.last_synced_by ? ` bởi ${escapeHtml(b.last_synced_by)}` : ''}
+          </div>`).join('');
+
+      document.getElementById('syncModalTitle').textContent =
+        `Đẩy ${targetItems.length} máy (${totalCards} thẻ) lên Base`;
+
+      document.getElementById('syncModalBody').innerHTML = `
+        ${missingModels.length > 0 ? `
+          <div style="background:var(--alert-err-bg); border:1px solid var(--alert-err-border); color:var(--alert-err-text); padding:8px 10px; border-radius:8px; font-size:12.5px;">
+            Có <strong>${missingModels.length}</strong> máy chưa nhập tên Model (${escapeHtml(missingModels.join(', '))}). Vui lòng nhập Model trước khi đẩy!
+          </div>
+        ` : ''}
+        ${syncedCount > 0 ? `
+          <div style="background:var(--alert-warn-bg); border:1px solid var(--alert-warn-border); color:var(--alert-warn-text); padding:9px 11px; border-radius:8px; font-size:12.5px;">
+            <b>${syncedCount} máy đã được đồng bộ Base trước đó.</b>
+            Hệ thống sẽ <b>bỏ qua</b> các máy này để tránh tạo thẻ trùng.
+            <label style="display:flex; align-items:flex-start; gap:8px; margin-top:7px; cursor:pointer;">
+              <input type="checkbox" id="chkForceResync" class="chk" onchange="toggleForceResync(this.checked)">
+              <span style="font-size:12px;">Tôi hiểu và muốn <b>đẩy lại</b> ${syncedCount} máy này (sẽ tạo thẻ trùng trên Base)</span>
+            </label>
+          </div>
+        ` : ''}
+        ${batchWarnHtml ? `<div style="display:flex; flex-direction:column; gap:6px;">${batchWarnHtml}</div>` : ''}
+        <div style="font-size:12.5px; color:var(--text-sub); line-height:1.5;">
+          Hệ thống sẽ gọi API tạo vào giai đoạn <strong>Tiếp Nhận Thiết Bị</strong> của quy trình <strong>DỌN MÁY Version 2</strong>
+          dưới tên <strong>@{{ effective_base_creator or 'chưa cấu hình' }}</strong>
+          {% if effective_base_assignee and effective_base_assignee != effective_base_creator %}
+            (giao cho <strong>@{{ effective_base_assignee }}</strong>)
+          {% endif %}:
+        </div>
+        <div style="display:flex; flex-direction:column; gap:6px; max-height:240px; overflow-y:auto;">
+          ${previewRowsHtml}
+        </div>
+      `;
+
+      document.getElementById('syncModalFooter').innerHTML = `
+        <button type="button" class="btn" onclick="closeModal('syncModal')">Hủy</button>
+        <button
+          type="button"
+          class="btn btn-primary"
+          id="btnConfirmPushBase"
+          ${missingModels.length > 0 || syncedCount > 0 ? 'disabled' : ''}
+          onclick="executePushToBase()"
+        >Xác nhận đẩy (${totalCards} thẻ)</button>
+      `;
+    };
+
+    _paintModalContent();
+    openModal('syncModal');
+
     try {
       const res = await fetch('/api/inventory-admin/sync-precheck', {
         method: 'POST',
@@ -1693,116 +1961,18 @@
         body: JSON.stringify({ ids: STATE.syncTargetIds })
       });
       const d = await res.json();
-      if (d.ok) {
+      if (d.ok && document.getElementById('syncModal').classList.contains('open')) {
         (d.items || []).forEach(it => { STATE.precheckMap[String(it.serial_id)] = it; });
         STATE.precheckBatches = d.batches || [];
-        STATE.hasSyncedTarget = Number((d.summary || {}).synced || 0) > 0;
+        _paintModalContent();
       }
-    } catch (e) {
-      console.warn('Không kiểm tra được lịch sử đồng bộ:', e);
-    }
-
-    let totalCards = 0;
-    let syncedCount = 0;
-    const missingModels = [];
-    const previewRowsHtml = targetItems.map(item => {
-      const ed = STATE.edits[item.id] || {};
-      const model = (ed.model_name || item.model_name || '').trim();
-      if (!model) missingModels.push(item.serial_number);
-      const cardsCount = ed.is_split ? 2 : 1;
-      totalCards += cardsCount;
-
-      const pk = STATE.precheckMap[String(item.id)] || {};
-      let statusHtml = '';
-      if (pk.synced) {
-        syncedCount += 1;
-        const parts = (pk.parts || []).map(p => p.label).join(' + ');
-        statusHtml = `
-          <div style="margin-top:4px; padding:4px 7px; border-radius:6px; background:#fef3c7; color:#92400e; font-size:11.5px;">
-            ⚠ <b>ĐÃ ĐỒNG BỘ TRƯỚC ĐÓ</b>${parts ? ` (${escapeHtml(parts)})` : ''}
-            ${pk.synced_at ? ` • ${escapeHtml(pk.synced_at)}` : ''}${pk.synced_by ? ` • bởi ${escapeHtml(pk.synced_by)}` : ''}
-          </div>`;
-      } else if (pk.status_verified) {
-        statusHtml = `
-          <div style="margin-top:4px; padding:4px 7px; border-radius:6px; background:#fef3c7; color:#92400e; font-size:11.5px;">
-            ⚠ Máy đang ở trạng thái <b>Đã đẩy Base</b> nhưng không tìm thấy bản ghi đồng bộ — kiểm tra Base trước khi đẩy lại.
-          </div>`;
-      } else {
-        statusHtml = '<div style="margin-top:4px; font-size:11.5px; color:#059669;">✓ Chưa đẩy Base lần nào</div>';
-      }
-
-      return `
-        <div style="padding:7px 9px; border:1px solid ${pk.synced ? '#f59e0b' : 'var(--border)'}; border-radius:8px; background:${pk.synced ? '#fffbeb' : '#f8fafc'};">
-          <div style="font-weight:700; font-size:12.5px;">
-            ${escapeHtml(item.serial_number)} — ${model ? escapeHtml(model) : '<span style="color:#dc2626;">Thiếu Model!</span>'}
-          </div>
-          <div style="font-size:11.5px; color:var(--text-sub); margin-top:2px;">
-            ${ed.is_split
-              ? `Tạo 2 thẻ: <b>${escapeHtml(item.entry_date_prefix)} ${escapeHtml(model)} ( Đầu phun )</b> &amp; <b>( Cơ máy )</b>`
-              : `Tạo 1 thẻ: <b>${escapeHtml(item.entry_date_prefix)} ${escapeHtml(model)}</b>`}
-            • Counter: <b>${escapeHtml(ed.counter_date || item.default_counter_date)}</b>
-          </div>
-          ${statusHtml}
-        </div>
-      `;
-    }).join('');
-
-    const batchWarnHtml = (STATE.precheckBatches || [])
-      .filter(b => Number(b.synced) > 0)
-      .map(b => `
-        <div style="background:#fff7ed; border:1px solid #fdba74; color:#9a3412; padding:7px 9px; border-radius:8px; font-size:12px;">
-          Lô <b>${escapeHtml(b.batch_code)}</b>: <b>${b.synced}/${b.total}</b> máy đã đẩy Base
-          ${b.last_synced_at ? `• lần cuối ${escapeHtml(b.last_synced_at)}` : ''}${b.last_synced_by ? ` bởi ${escapeHtml(b.last_synced_by)}` : ''}
-        </div>`).join('');
-
-    document.getElementById('syncModalTitle').textContent =
-      `Đẩy ${targetItems.length} máy (${totalCards} thẻ) lên Base`;
-
-    document.getElementById('syncModalBody').innerHTML = `
-      ${missingModels.length > 0 ? `
-        <div style="background:#fee2e2; border:1px solid #ef4444; color:#991b1b; padding:8px 10px; border-radius:8px; font-size:12.5px;">
-          Có <strong>${missingModels.length}</strong> máy chưa nhập tên Model (${escapeHtml(missingModels.join(', '))}). Vui lòng nhập Model trước khi đẩy!
-        </div>
-      ` : ''}
-      ${syncedCount > 0 ? `
-        <div style="background:#fef3c7; border:1px solid #f59e0b; color:#78350f; padding:9px 11px; border-radius:8px; font-size:12.5px;">
-          <b>${syncedCount} máy đã được đồng bộ Base trước đó.</b>
-          Hệ thống sẽ <b>bỏ qua</b> các máy này để tránh tạo thẻ trùng. Chỉ đẩy lại nếu bạn chắc chắn thẻ trên Base đã bị xóa.
-          <label style="display:flex; align-items:flex-start; gap:8px; margin-top:7px; cursor:pointer;">
-            <input type="checkbox" id="chkForceResync" class="chk" onchange="toggleForceResync(this.checked)">
-            <span style="font-size:12px;">Tôi hiểu và muốn <b>đẩy lại</b> ${syncedCount} máy này (sẽ tạo thẻ trùng trên Base)</span>
-          </label>
-        </div>
-      ` : ''}
-      ${batchWarnHtml ? `<div style="display:flex; flex-direction:column; gap:6px;">${batchWarnHtml}</div>` : ''}
-      <div style="font-size:12.5px; color:var(--text-sub); line-height:1.5;">
-        Hệ thống sẽ gọi API tạo vào giai đoạn <strong>Tiếp Nhận Thiết Bị</strong> của quy trình <strong>DỌN MÁY Version 2</strong>
-        dưới tên <strong>@{{ effective_base_creator or 'chưa cấu hình' }}</strong>
-        {% if effective_base_assignee and effective_base_assignee != effective_base_creator %}
-          (giao cho <strong>@{{ effective_base_assignee }}</strong>)
-        {% endif %}:
-      </div>
-      <div style="display:flex; flex-direction:column; gap:6px; max-height:280px; overflow-y:auto;">
-        ${previewRowsHtml}
-      </div>
-    `;
-
-    document.getElementById('syncModalFooter').innerHTML = `
-      <button type="button" class="btn" onclick="closeModal('syncModal')">Hủy</button>
-      <button
-        type="button"
-        class="btn btn-primary"
-        id="btnConfirmPushBase"
-        ${missingModels.length > 0 || syncedCount > 0 ? 'disabled' : ''}
-        onclick="executePushToBase()"
-      >Xác nhận đẩy (${totalCards} thẻ)</button>
-    `;
+    } catch (_) {}
   }
 
   function toggleForceResync(checked) {
     const btn = document.getElementById('btnConfirmPushBase');
     if (!btn) return;
-    btn.disabled = !checked;
+    btn.disabled = !checked || Boolean(STATE.hasMissingModel);
     btn.textContent = checked ? 'Đẩy lại (tạo thẻ trùng)' : 'Xác nhận đẩy';
   }
 
@@ -1830,7 +2000,7 @@
         printer_id: ed.printer_id ?? item.printer_id ?? null,
         batch_code: (ed.batch_code ?? item.batch_code ?? '').trim() || null,
         is_split: Boolean(ed.is_split),
-        counter_date: (ed.counter_date || item.default_counter_date || '').trim(),
+        counter_date: (ed.counter_date ?? '').trim(),
         remember_split_rule: true
       };
     });
@@ -1853,19 +2023,19 @@
 
       const rowsHtml = (data.results || []).map(r => {
         const warnHtml = (r.warnings && r.warnings.length)
-          ? `<div style="margin-top:3px; font-size:11.5px; color:#92400e;">⚠ ${escapeHtml(r.warnings.join(' | '))}</div>`
+          ? `<div style="margin-top:3px; font-size:11.5px; color:var(--alert-warn-text);">⚠ ${escapeHtml(r.warnings.join(' | '))}</div>`
           : '';
         if (r.ok && r.skipped) {
           const parts = (r.already_parts || []).map(p => `${p.label}${p.synced_at ? ' • ' + p.synced_at : ''}`).join(' | ');
-          return `<div style="padding:6px 8px; border-radius:7px; background:#e0f2fe; color:#075985; font-size:12px;">
+          return `<div style="padding:6px 8px; border-radius:7px; background:var(--alert-info-bg); color:var(--alert-info-text); font-size:12px;">
             ⏭ <strong>${escapeHtml(r.serial_number)}</strong>: đã đồng bộ trước đó, bỏ qua${parts ? `<div style="font-size:11px; margin-top:2px;">${escapeHtml(parts)}</div>` : ''}${warnHtml}</div>`;
         }
         if (r.ok) {
           const cardNames = (r.cards || []).map(c => c.job_name).join(' + ');
-          return `<div style="padding:6px 8px; border-radius:7px; background:#d1fae5; color:#065f46; font-size:12px;">
+          return `<div style="padding:6px 8px; border-radius:7px; background:var(--alert-ok-bg); color:var(--alert-ok-text); font-size:12px;">
             ✓ <strong>${escapeHtml(r.serial_number)}</strong>: ${escapeHtml(cardNames)}${warnHtml}</div>`;
         }
-        return `<div style="padding:6px 8px; border-radius:7px; background:#fee2e2; color:#991b1b; font-size:12px;">
+        return `<div style="padding:6px 8px; border-radius:7px; background:var(--alert-err-bg); color:var(--alert-err-text); font-size:12px;">
           ✕ <strong>${escapeHtml(r.serial_number || r.serial_id)}</strong>: ${escapeHtml(r.error || 'Lỗi không xác định')}${warnHtml}</div>`;
       }).join('');
 
@@ -1873,7 +2043,7 @@
       document.getElementById('syncModalTitle').textContent =
         `Kết quả: ${data.success_count} tạo mới / ${skipped} đã có trước đó / ${data.failed_count} lỗi`;
       const configErrHtml = data.config_error
-        ? `<div style="background:#fef3c7; border:1px solid #f59e0b; color:#78350f; padding:9px 11px; border-radius:8px; font-size:12.5px;">
+        ? `<div style="background:var(--alert-warn-bg); border:1px solid var(--alert-warn-border); color:var(--alert-warn-text); padding:9px 11px; border-radius:8px; font-size:12.5px;">
              <b>Lỗi cấu hình Base:</b> ${escapeHtml(data.config_error)}
              <div style="margin-top:4px;">Mở <b>Cấu hình Base</b> để sửa Access Token v2 / username rồi đẩy lại.</div>
            </div>`
@@ -1888,12 +2058,21 @@
         <button type="button" class="btn btn-primary" onclick="closeModal('syncModal')">Hoàn tất</button>
       `;
 
+      _clearItemsCache();
+      const pushedIds = new Set();
       (data.results || []).forEach(r => {
         if (r.ok) {
+          pushedIds.add(r.serial_id);
           STATE.selectedIds.delete(r.serial_id);
           delete STATE.edits[r.serial_id];
         }
       });
+      if (pushedIds.size > 0 && STATE.status === 'pending') {
+        STATE.items = STATE.items.filter(x => !pushedIds.has(x.id));
+        STATE.total = Math.max(0, STATE.total - pushedIds.size);
+        _adjustTabCounters('pending', 'verified', pushedIds.size);
+        renderItems();
+      }
       updateBulkBar();
       reloadItems(STATE.page);
     } catch (e) {
@@ -1956,9 +2135,11 @@
 
   function exportExcelFiltered() {
     const batch = document.getElementById('filterBatch').value || null;
+    const scanner = document.getElementById('filterScanner').value || null;
     downloadExcelWithPayload({
       status: STATE.status,
       batch_code: batch,
+      created_by_name: scanner,
       ...buildExportMaps()
     });
   }
@@ -2003,7 +2184,7 @@
         return;
       }
       const rows = data.batches.map(b => `
-        <tr style="border-bottom:1px solid #e2e8f0;">
+        <tr style="border-bottom:1px solid var(--border);">
           <td style="padding:7px 6px; font-weight:700; font-size:12.5px;">${escapeHtml(b.batch_code)}</td>
           <td style="padding:7px 6px; text-align:center; font-size:12.5px;">${b.serial_count}</td>
           <td style="padding:7px 6px; text-align:center; font-size:12.5px;">${b.cards}</td>
@@ -2017,7 +2198,7 @@
         <div style="overflow-x:auto;">
           <table style="width:100%; border-collapse:collapse;">
             <thead>
-              <tr style="background:#0f172a; color:#fff; font-size:11.5px;">
+              <tr style="background:var(--primary); color:#ffffff; font-size:11.5px;">
                 <th style="padding:6px; text-align:left;">Mã lô</th>
                 <th style="padding:6px;">Số máy</th>
                 <th style="padding:6px;">Số thẻ</th>
@@ -2060,9 +2241,13 @@
         showToast(data.detail || 'Lưu cấu hình thất bại', true);
         return;
       }
-      document.getElementById('configBanner').style.display = 'none';
+      if (data.has_create_url === false || data.has_base_username === false) {
+        showToast(data.message || 'Cấu hình chưa đầy đủ hoặc chưa đọc lại được từ DB.', true);
+        return;
+      }
+      document.getElementById('configBanner').classList.add('is-hidden');
       closeModal('configModal');
-      showToast('Đã lưu URL API tạo Base thành công.');
+      showToast(data.message || 'Đã lưu cấu hình kết nối Base.vn thành công.');
     } catch (e) {
       showToast('Lỗi kết nối khi lưu cấu hình.', true);
     }

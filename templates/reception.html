@@ -24,7 +24,18 @@
     padding-bottom: 1rem;
     height: 100%;
   }
+
   /* ================= THEME SÁNG (LIGHT) ================= */
+  html[data-theme="light"] input,
+  html[data-theme="light"] select,
+  html[data-theme="light"] textarea {
+    color-scheme: light;
+  }
+  html[data-theme="light"] input::placeholder,
+  html[data-theme="light"] textarea::placeholder {
+    color: #94a3b8 !important;
+  }
+
   html[data-theme="light"] .bg-\[\#0f1424\],
   html[data-theme="light"] .bg-\[\#0e1424\] {
     background-color: #ffffff !important;
@@ -37,17 +48,23 @@
   }
   html[data-theme="light"] .bg-\[\#0a0f1d\]\/70,
   html[data-theme="light"] .bg-slate-900,
+  html[data-theme="light"] .bg-slate-900\/70,
+  html[data-theme="light"] .bg-slate-900\/80,
   html[data-theme="light"] .bg-slate-900\/90,
   html[data-theme="light"] .bg-slate-900\/95,
+  html[data-theme="light"] .bg-slate-950,
   html[data-theme="light"] .bg-slate-950\/80 {
     background-color: #ffffff !important;
     border-color: #cbd5e1 !important;
   }
   html[data-theme="light"] .bg-slate-800,
   html[data-theme="light"] .bg-slate-800\/40,
+  html[data-theme="light"] .bg-slate-800\/60,
+  html[data-theme="light"] .bg-slate-800\/70,
   html[data-theme="light"] .bg-slate-800\/80,
   html[data-theme="light"] .bg-slate-800\/90,
-  html[data-theme="light"] .bg-slate-700 {
+  html[data-theme="light"] .bg-slate-700,
+  html[data-theme="light"] .bg-slate-700\/70 {
     background-color: #e2e8f0 !important;
     border-color: #cbd5e1 !important;
   }
@@ -55,6 +72,32 @@
   html[data-theme="light"] .bg-black\/40 {
     background-color: rgba(15, 23, 42, 0.04) !important;
     border-color: #e2e8f0 !important;
+  }
+
+  /* Nền hộp thông báo & badge trạng thái - Theme Sáng */
+  html[data-theme="light"] .bg-sky-950\/20,
+  html[data-theme="light"] .bg-sky-950\/30,
+  html[data-theme="light"] .bg-sky-950\/40,
+  html[data-theme="light"] .bg-sky-950\/80 {
+    background-color: #e0f2fe !important;
+  }
+  html[data-theme="light"] .bg-emerald-950\/40,
+  html[data-theme="light"] .bg-emerald-900\/50 {
+    background-color: #d1fae5 !important;
+  }
+  html[data-theme="light"] .bg-amber-950\/30,
+  html[data-theme="light"] .bg-amber-950\/40 {
+    background-color: #fef3c7 !important;
+  }
+  html[data-theme="light"] .bg-rose-950\/40,
+  html[data-theme="light"] .bg-rose-950\/70,
+  html[data-theme="light"] .bg-rose-950\/80,
+  html[data-theme="light"] .bg-rose-950\/90 {
+    background-color: #ffe4e6 !important;
+  }
+  html[data-theme="light"] .bg-cyan-950\/90,
+  html[data-theme="light"] .bg-teal-950\/90 {
+    background-color: #cffafe !important;
   }
 
   /* Header các cột Kanban - Theme Sáng */
@@ -72,7 +115,9 @@
   html[data-theme="light"] .text-slate-300,
   html[data-theme="light"] .text-gray-300 { color: #334155 !important; }
   html[data-theme="light"] .text-gray-400,
-  html[data-theme="light"] .text-slate-400 { color: #64748b !important; }
+  html[data-theme="light"] .text-slate-400,
+  html[data-theme="light"] .text-slate-500,
+  html[data-theme="light"] .text-gray-500 { color: #64748b !important; }
   html[data-theme="light"] .text-amber-100,
   html[data-theme="light"] .text-amber-200,
   html[data-theme="light"] .text-amber-300,
@@ -87,11 +132,49 @@
   html[data-theme="light"] .text-rose-200,
   html[data-theme="light"] .text-rose-300,
   html[data-theme="light"] .text-rose-400 { color: #be123c !important; }
+  html[data-theme="light"] .text-purple-400 { color: #7e22ce !important; }
+  html[data-theme="light"] .text-indigo-300,
+  html[data-theme="light"] .text-indigo-400 { color: #4338ca !important; }
+  html[data-theme="light"] .text-cyan-300,
+  html[data-theme="light"] .text-cyan-400 { color: #0e7490 !important; }
+  html[data-theme="light"] .text-teal-300,
+  html[data-theme="light"] .text-teal-400 { color: #0f766e !important; }
+  html[data-theme="light"] .text-blue-300 { color: #1d4ed8 !important; }
+
   html[data-theme="light"] .border-slate-800,
+  html[data-theme="light"] .border-slate-800\/70,
   html[data-theme="light"] .border-slate-700,
-  html[data-theme="light"] .border-slate-600 { border-color: #cbd5e1 !important; }
+  html[data-theme="light"] .border-slate-700\/50,
+  html[data-theme="light"] .border-slate-700\/80,
+  html[data-theme="light"] .border-slate-600,
+  html[data-theme="light"] .border-slate-600\/80 { border-color: #cbd5e1 !important; }
+
+  html[data-theme="light"] .hover\:bg-slate-600:hover,
+  html[data-theme="light"] .hover\:bg-slate-700:hover,
+  html[data-theme="light"] .hover\:bg-slate-800:hover,
+  html[data-theme="light"] .hover\:bg-slate-800\/60:hover {
+    background-color: #cbd5e1 !important;
+  }
+  html[data-theme="light"] .hover\:text-white:hover {
+    color: #0f172a !important;
+  }
 
   /* ================= THEME DỊU MẮT (EYE-CARE / SEPIA) ================= */
+  html[data-theme="eyecare"] input,
+  html[data-theme="eyecare"] select,
+  html[data-theme="eyecare"] textarea,
+  html[data-theme="sepia"] input,
+  html[data-theme="sepia"] select,
+  html[data-theme="sepia"] textarea {
+    color-scheme: light;
+  }
+  html[data-theme="eyecare"] input::placeholder,
+  html[data-theme="eyecare"] textarea::placeholder,
+  html[data-theme="sepia"] input::placeholder,
+  html[data-theme="sepia"] textarea::placeholder {
+    color: #968671 !important;
+  }
+
   html[data-theme="eyecare"] .bg-\[\#0f1424\],
   html[data-theme="eyecare"] .bg-\[\#0e1424\],
   html[data-theme="sepia"] .bg-\[\#0f1424\],
@@ -108,27 +191,39 @@
   }
   html[data-theme="eyecare"] .bg-\[\#0a0f1d\]\/70,
   html[data-theme="eyecare"] .bg-slate-900,
+  html[data-theme="eyecare"] .bg-slate-900\/70,
+  html[data-theme="eyecare"] .bg-slate-900\/80,
   html[data-theme="eyecare"] .bg-slate-900\/90,
   html[data-theme="eyecare"] .bg-slate-900\/95,
+  html[data-theme="eyecare"] .bg-slate-950,
   html[data-theme="eyecare"] .bg-slate-950\/80,
   html[data-theme="sepia"] .bg-\[\#0a0f1d\]\/70,
   html[data-theme="sepia"] .bg-slate-900,
+  html[data-theme="sepia"] .bg-slate-900\/70,
+  html[data-theme="sepia"] .bg-slate-900\/80,
   html[data-theme="sepia"] .bg-slate-900\/90,
   html[data-theme="sepia"] .bg-slate-900\/95,
+  html[data-theme="sepia"] .bg-slate-950,
   html[data-theme="sepia"] .bg-slate-950\/80 {
     background-color: #fcf9f2 !important;
     border-color: #d8ccb6 !important;
   }
   html[data-theme="eyecare"] .bg-slate-800,
   html[data-theme="eyecare"] .bg-slate-800\/40,
+  html[data-theme="eyecare"] .bg-slate-800\/60,
+  html[data-theme="eyecare"] .bg-slate-800\/70,
   html[data-theme="eyecare"] .bg-slate-800\/80,
   html[data-theme="eyecare"] .bg-slate-800\/90,
   html[data-theme="eyecare"] .bg-slate-700,
+  html[data-theme="eyecare"] .bg-slate-700\/70,
   html[data-theme="sepia"] .bg-slate-800,
   html[data-theme="sepia"] .bg-slate-800\/40,
+  html[data-theme="sepia"] .bg-slate-800\/60,
+  html[data-theme="sepia"] .bg-slate-800\/70,
   html[data-theme="sepia"] .bg-slate-800\/80,
   html[data-theme="sepia"] .bg-slate-800\/90,
-  html[data-theme="sepia"] .bg-slate-700 {
+  html[data-theme="sepia"] .bg-slate-700,
+  html[data-theme="sepia"] .bg-slate-700\/70 {
     background-color: #eae0ce !important;
     border-color: #d6c8b0 !important;
   }
@@ -138,6 +233,46 @@
   html[data-theme="sepia"] .bg-black\/40 {
     background-color: rgba(82, 63, 36, 0.06) !important;
     border-color: #dfd5c2 !important;
+  }
+
+  /* Nền hộp thông báo & badge trạng thái - Theme Dịu mắt */
+  html[data-theme="eyecare"] .bg-sky-950\/20,
+  html[data-theme="eyecare"] .bg-sky-950\/30,
+  html[data-theme="eyecare"] .bg-sky-950\/40,
+  html[data-theme="eyecare"] .bg-sky-950\/80,
+  html[data-theme="sepia"] .bg-sky-950\/20,
+  html[data-theme="sepia"] .bg-sky-950\/30,
+  html[data-theme="sepia"] .bg-sky-950\/40,
+  html[data-theme="sepia"] .bg-sky-950\/80 {
+    background-color: #dfeaf0 !important;
+  }
+  html[data-theme="eyecare"] .bg-emerald-950\/40,
+  html[data-theme="eyecare"] .bg-emerald-900\/50,
+  html[data-theme="sepia"] .bg-emerald-950\/40,
+  html[data-theme="sepia"] .bg-emerald-900\/50 {
+    background-color: #dcece2 !important;
+  }
+  html[data-theme="eyecare"] .bg-amber-950\/30,
+  html[data-theme="eyecare"] .bg-amber-950\/40,
+  html[data-theme="sepia"] .bg-amber-950\/30,
+  html[data-theme="sepia"] .bg-amber-950\/40 {
+    background-color: #f3e4c6 !important;
+  }
+  html[data-theme="eyecare"] .bg-rose-950\/40,
+  html[data-theme="eyecare"] .bg-rose-950\/70,
+  html[data-theme="eyecare"] .bg-rose-950\/80,
+  html[data-theme="eyecare"] .bg-rose-950\/90,
+  html[data-theme="sepia"] .bg-rose-950\/40,
+  html[data-theme="sepia"] .bg-rose-950\/70,
+  html[data-theme="sepia"] .bg-rose-950\/80,
+  html[data-theme="sepia"] .bg-rose-950\/90 {
+    background-color: #f4dfe2 !important;
+  }
+  html[data-theme="eyecare"] .bg-cyan-950\/90,
+  html[data-theme="eyecare"] .bg-teal-950\/90,
+  html[data-theme="sepia"] .bg-cyan-950\/90,
+  html[data-theme="sepia"] .bg-teal-950\/90 {
+    background-color: #dcece8 !important;
   }
 
   /* Header các cột Kanban - Theme Dịu mắt */
@@ -161,8 +296,12 @@
   html[data-theme="sepia"] .text-gray-300 { color: #4a3c2c !important; }
   html[data-theme="eyecare"] .text-gray-400,
   html[data-theme="eyecare"] .text-slate-400,
+  html[data-theme="eyecare"] .text-slate-500,
+  html[data-theme="eyecare"] .text-gray-500,
   html[data-theme="sepia"] .text-gray-400,
-  html[data-theme="sepia"] .text-slate-400 { color: #756552 !important; }
+  html[data-theme="sepia"] .text-slate-400,
+  html[data-theme="sepia"] .text-slate-500,
+  html[data-theme="sepia"] .text-gray-500 { color: #756552 !important; }
   html[data-theme="eyecare"] .text-amber-100,
   html[data-theme="eyecare"] .text-amber-200,
   html[data-theme="eyecare"] .text-amber-300,
@@ -191,30 +330,79 @@
   html[data-theme="sepia"] .text-rose-200,
   html[data-theme="sepia"] .text-rose-300,
   html[data-theme="sepia"] .text-rose-400 { color: #a61b3a !important; }
+  html[data-theme="eyecare"] .text-purple-400,
+  html[data-theme="sepia"] .text-purple-400 { color: #6b21a8 !important; }
+  html[data-theme="eyecare"] .text-indigo-300,
+  html[data-theme="eyecare"] .text-indigo-400,
+  html[data-theme="sepia"] .text-indigo-300,
+  html[data-theme="sepia"] .text-indigo-400 { color: #3730a3 !important; }
+  html[data-theme="eyecare"] .text-cyan-300,
+  html[data-theme="eyecare"] .text-cyan-400,
+  html[data-theme="sepia"] .text-cyan-300,
+  html[data-theme="sepia"] .text-cyan-400 { color: #155e75 !important; }
+  html[data-theme="eyecare"] .text-teal-300,
+  html[data-theme="eyecare"] .text-teal-400,
+  html[data-theme="sepia"] .text-teal-300,
+  html[data-theme="sepia"] .text-teal-400 { color: #115e59 !important; }
+  html[data-theme="eyecare"] .text-blue-300,
+  html[data-theme="sepia"] .text-blue-300 { color: #1e40af !important; }
+
   html[data-theme="eyecare"] .border-slate-800,
+  html[data-theme="eyecare"] .border-slate-800\/70,
   html[data-theme="eyecare"] .border-slate-700,
+  html[data-theme="eyecare"] .border-slate-700\/50,
+  html[data-theme="eyecare"] .border-slate-700\/80,
   html[data-theme="eyecare"] .border-slate-600,
+  html[data-theme="eyecare"] .border-slate-600\/80,
   html[data-theme="sepia"] .border-slate-800,
+  html[data-theme="sepia"] .border-slate-800\/70,
   html[data-theme="sepia"] .border-slate-700,
-  html[data-theme="sepia"] .border-slate-600 { border-color: #d8ccb6 !important; }
+  html[data-theme="sepia"] .border-slate-700\/50,
+  html[data-theme="sepia"] .border-slate-700\/80,
+  html[data-theme="sepia"] .border-slate-600,
+  html[data-theme="sepia"] .border-slate-600\/80 { border-color: #d8ccb6 !important; }
+
+  html[data-theme="eyecare"] .hover\:bg-slate-600:hover,
+  html[data-theme="eyecare"] .hover\:bg-slate-700:hover,
+  html[data-theme="eyecare"] .hover\:bg-slate-800:hover,
+  html[data-theme="eyecare"] .hover\:bg-slate-800\/60:hover,
+  html[data-theme="sepia"] .hover\:bg-slate-600:hover,
+  html[data-theme="sepia"] .hover\:bg-slate-700:hover,
+  html[data-theme="sepia"] .hover\:bg-slate-800:hover,
+  html[data-theme="sepia"] .hover\:bg-slate-800\/60:hover {
+    background-color: #dfd2bc !important;
+  }
+  html[data-theme="eyecare"] .hover\:text-white:hover,
+  html[data-theme="sepia"] .hover\:text-white:hover {
+    color: #2b2116 !important;
+  }
 
   /* Giữ nguyên chữ trắng trên các nút hành động màu đậm ở mọi theme */
   html[data-theme="light"] .bg-sky-600,
+  html[data-theme="light"] .bg-sky-600\/80,
   html[data-theme="light"] .bg-emerald-600,
   html[data-theme="light"] .bg-amber-600,
+  html[data-theme="light"] .bg-amber-600\/90,
   html[data-theme="light"] .bg-rose-600,
+  html[data-theme="light"] .hover\:bg-rose-600:hover,
   html[data-theme="light"] .bg-rose-700\/90,
   html[data-theme="light"] .bg-cyan-700\/90,
   html[data-theme="eyecare"] .bg-sky-600,
+  html[data-theme="eyecare"] .bg-sky-600\/80,
   html[data-theme="eyecare"] .bg-emerald-600,
   html[data-theme="eyecare"] .bg-amber-600,
+  html[data-theme="eyecare"] .bg-amber-600\/90,
   html[data-theme="eyecare"] .bg-rose-600,
+  html[data-theme="eyecare"] .hover\:bg-rose-600:hover,
   html[data-theme="eyecare"] .bg-rose-700\/90,
   html[data-theme="eyecare"] .bg-cyan-700\/90,
   html[data-theme="sepia"] .bg-sky-600,
+  html[data-theme="sepia"] .bg-sky-600\/80,
   html[data-theme="sepia"] .bg-emerald-600,
   html[data-theme="sepia"] .bg-amber-600,
+  html[data-theme="sepia"] .bg-amber-600\/90,
   html[data-theme="sepia"] .bg-rose-600,
+  html[data-theme="sepia"] .hover\:bg-rose-600:hover,
   html[data-theme="sepia"] .bg-rose-700\/90,
   html[data-theme="sepia"] .bg-cyan-700\/90 {
     color: #ffffff !important;
@@ -1928,8 +2116,8 @@ function ReceptionApp() {
       if (!confirmDuplicate) return;
     } else {
       const confirmFirstCopy = window.confirm(
-        `Xác nhận copy link tra cứu hành trình để gửi cho khách ${record.customer_name || ''}?\n\n` +
-        `Lưu ý: Chỉ nhấn "OK" nếu bạn sẽ gửi link này cho khách (hệ thống sẽ đánh dấu "Đã gửi link" để các nhân viên khác nhận biết).`
+        `Xác nhận copy link & nội dung thông báo tra cứu hành trình để gửi cho khách ${record.customer_name || ''}?\n\n` +
+        `Lưu ý: Chỉ nhấn "OK" nếu bạn sẽ gửi nội dung này cho khách (hệ thống sẽ đánh dấu "Đã gửi link" để các nhân viên khác nhận biết).`
       );
       if (!confirmFirstCopy) return;
     }
@@ -1939,22 +2127,36 @@ function ReceptionApp() {
       ? rawDomain.replace(/\/+$/, '')
       : `https://${rawDomain.replace(/\/+$/, '')}`;
     const shareUrl = `${baseUrl}/tracking/${encodeURIComponent(keyword)}`;
+    const displayHotline = (hotlinePhone || '0938580406').trim();
+
+    const shareContent = [
+      shareUrl,
+      '✅ Máy In Đại Thành đã tiếp nhận thiết bị sửa chữa/bảo hành.',
+      '',
+      'Anh/Chị vui lòng theo dõi tiến độ xử lý chi tiết tại đường link bên trên nhé.',
+      '',
+      'Cần hỗ trợ thêm, Anh/Chị liên hệ hotline:',
+      '',
+      displayHotline,
+    ].join('\n');
 
     let copiedOk = false;
     try {
       if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(shareUrl);
+        await navigator.clipboard.writeText(shareContent);
       } else {
-        const tempInput = document.createElement('input');
-        tempInput.value = shareUrl;
-        document.body.appendChild(tempInput);
-        tempInput.select();
+        const tempTextarea = document.createElement('textarea');
+        tempTextarea.value = shareContent;
+        tempTextarea.style.position = 'fixed';
+        tempTextarea.style.opacity = '0';
+        document.body.appendChild(tempTextarea);
+        tempTextarea.select();
         document.execCommand('copy');
-        document.body.removeChild(tempInput);
+        document.body.removeChild(tempTextarea);
       }
       copiedOk = true;
     } catch {
-      window.prompt('Copy đường link tra cứu hành trình bên dưới:', shareUrl);
+      window.prompt('Copy nội dung thông báo & link tra cứu bên dưới:', shareContent);
     }
 
     try {
@@ -1986,7 +2188,7 @@ function ReceptionApp() {
       setCopiedTicketId(record.id);
       showToast(
         copiedOk
-          ? `📋 Đã copy & đồng bộ gửi link phiếu [${cleanCode || keyword}]!`
+          ? `📋 Đã copy link & nội dung thông báo phiếu [${cleanCode || keyword}]!`
           : `✅ Đã đồng bộ gửi link phiếu [${cleanCode || keyword}]!`,
         'success'
       );
@@ -1994,7 +2196,7 @@ function ReceptionApp() {
         setCopiedTicketId((prev) => (prev === record.id ? null : prev));
       }, 2000);
     } catch (err) {
-      showToast(`⚠️ Đã copy link nhưng lỗi lưu lên server: ${err.message}`, 'error');
+      showToast(`⚠️ Đã copy nội dung nhưng lỗi lưu lên server: ${err.message}`, 'error');
     }
   };
 

@@ -833,11 +833,14 @@ html:is(.light-theme, .warm-theme) .text-rose-100 { color: #9f1239 !important; }
 </main>
 
 <!-- Thanh điều hướng dưới -->
+<!-- Thanh điều hướng dưới -->
 <nav class="bottom-nav">
-  {% set user_role = (current_user.role | string | trim | lower) if (current_user and current_user.role) else '' %}
-  {% set current_path = request.url.path if (request and request.url) else '' %}
+  {% set _u = current_user if (current_user is defined and current_user) else (user if (user is defined and user) else none) %}
+  {% set _raw_dept = (_nav_dept if (_nav_dept is defined and _nav_dept) else (_u.department if (_u and _u.department) else '')) %}
+  {% set _dept = (_raw_dept | string | trim | upper) %}
+  {% set current_path = request.url.path if (request is defined and request and request.url) else '' %}
 
-  <!-- Lễ Tân -->
+  <!-- Lễ Tân / Quy Trình -->
   <a href="/?view=reception" class="nav-item {% if current_path == '/' or '/reception' in current_path %}active{% endif %}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
@@ -849,7 +852,8 @@ html:is(.light-theme, .warm-theme) .text-rose-100 { color: #9f1239 !important; }
   </a>
 
   <!-- Quản Lý Key -->
-  {% if can_access('quan_ly_key', user) %}
+  {% set _can_manage_key = _u and (can_access('quan_ly_key', _u) or _dept in ['KTLD', 'KTDM']) %}
+  {% if _can_manage_key %}
   <a href="https://trungtamquantri.onrender.com/admin/quan-ly-key" class="nav-item {% if '/admin/quan-ly-key' in current_path %}active{% endif %}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <circle cx="7.5" cy="15.5" r="5.5"></circle>
@@ -859,6 +863,7 @@ html:is(.light-theme, .warm-theme) .text-rose-100 { color: #9f1239 !important; }
     <span>Quản lý Key</span>
   </a>
   {% endif %}
+
   <!-- Thư Viện Máy In -->
   <a href="https://printer-guide.onrender.com/" target="_blank" rel="noopener noreferrer" class="nav-item">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -868,8 +873,7 @@ html:is(.light-theme, .warm-theme) .text-rose-100 { color: #9f1239 !important; }
   </a>
 
   <!-- Nhập hàng (Phân quyền động qua RBAC) -->
-  {% set _u = current_user if current_user is defined else (user if user is defined else none) %}
-  {% set _can_manage_inv = _u and (can_access('inventory_admin', _u) or _nav_dept in ['GN', 'KTDM']) %}
+  {% set _can_manage_inv = _u and (can_access('inventory_admin', _u) or _dept in ['GN', 'KTDM', 'KTLD']) %}
   {% set _can_scan_inv = _u and can_access('inventory_scan', _u) %}
   {% if _can_manage_inv or _can_scan_inv %}
   <a href="{{ '/inventory/manage' if _can_manage_inv else '/inventory/scan' }}" class="nav-item {% if '/inventory' in current_path %}active{% endif %}">
@@ -886,8 +890,8 @@ html:is(.light-theme, .warm-theme) .text-rose-100 { color: #9f1239 !important; }
   </a>
   {% endif %}
 
-  <!-- Cài đặt — Hiện cho Admin / Super Admin / System Admin -->
-  {% if user_role in ['admin', 'super admin', 'system admin'] or not user_role %}
+  <!-- Cài đặt (Theo ma trận page_permissions) -->
+  {% if _u and can_access('settings', _u) %}
   <a href="/settings" class="nav-item {% if '/settings' in current_path or '/setting' in current_path %}active{% endif %}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <circle cx="12" cy="12" r="3"></circle>

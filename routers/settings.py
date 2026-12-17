@@ -125,7 +125,7 @@ class WarrantyTermItem(BaseModel):
 # =========================================================
 async def require_settings_permission(current_user: dict = Depends(get_current_user)):
     """Kiểm tra quyền truy cập trang & thao tác cấu hình qua ma trận Center Hub."""
-    allowed = await asyncio.to_thread(can_access, "settings", current_user)
+    allowed = await asyncio.to_thread(can_access, "system_settings", current_user)
     if not allowed:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

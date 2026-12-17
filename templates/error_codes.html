@@ -1,0 +1,1112 @@
+{% extends "base.html" %}
+{% set _u = current_user if (current_user is defined and current_user) else (user if (user is defined and user) else none) %}
+{% set _can_manage = (true if can_manage else false) if (can_manage is defined and can_manage is not none) else (true if (_u and can_access('inventory_error_codes_manage', _u)) else false) %}
+{% block title %}Tra Cứu Mã Lỗi Máy In - Nội Bộ Đại Thành{% endblock %}
+
+{% block head %}
+{{ super() }}
+<style>
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    .err-card {
+        transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+    @media (hover: hover) and (pointer: fine) {
+        .err-card:hover {
+            transform: translateY(-2px);
+        }
+    }
+
+    @media print {
+        .app-header, .bottom-nav, .no-print { display: none !important; }
+        .app-content { padding: 0 !important; margin: 0 !important; }
+
+        /* Chỉ kích hoạt chế độ in modal khi modal đang MỞ */
+        body:has(#detailModal:not(.hidden)) * { visibility: hidden !important; }
+        #detailModal:not(.hidden), #detailModal:not(.hidden) * {
+            visibility: visible !important;
+            color: #0f172a !important;
+        }
+        #detailModal:not(.hidden) {
+            position: absolute !important;
+            inset: 0 0 auto 0 !important;
+            display: block !important;
+            background: #ffffff !important;
+            padding: 0 !important;
+            overflow: visible !important;
+        }
+        #detailModal:not(.hidden) #detailModalBox {
+            max-width: 100% !important;
+            margin: 0 !important;
+            border: none !important;
+            box-shadow: none !important;
+            background: #ffffff !important;
+        }
+        #detailModal:not(.hidden) .overflow-y-auto {
+            max-height: none !important;
+            overflow: visible !important;
+        }
+        #detailModal:not(.hidden) .bg-slate-50,
+        #detailModal:not(.hidden) label {
+            background: #ffffff !important;
+            border-color: #cbd5e1 !important;
+        }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+
+<div class="w-full max-w-[1600px] mx-auto space-y-5 pb-6">
+
+    <!-- 1. TOP HEADER & ACTION BAR -->
+    <div class="bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div class="flex items-center gap-3.5">
+            <div class="w-11 h-11 rounded-xl bg-sky-500/10 border border-sky-500/25 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+                <i class="fa-solid fa-triangle-exclamation text-xl"></i>
+            </div>
+            <div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <h1 class="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 tracking-tight">
+                        Tra Cứu Mã Lỗi Máy In
+                    </h1>
+                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/10 text-amber-600 dark:text-amber-300 border border-amber-500/25">
+                        <i class="fa-solid fa-lock text-[9px]"></i> Nội bộ Đại Thành
+                    </span>
+                </div>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Cẩm nang xử lý lỗi cho kỹ thuật • Tích hợp sao chép hướng dẫn gửi Zalo khách hàng
+                </p>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 w-full lg:w-auto">
+            {% if _can_manage %}
+            <a href="/inventory/ma-loi/api/import-template" download="mau_import_ma_loi_may_in.xlsx"
+               class="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 min-h-[40px] py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-semibold transition">
+                <i class="fa-solid fa-file-arrow-down text-emerald-500"></i>
+                <span>File Mẫu Excel</span>
+            </a>
+            <button type="button" onclick="openImportModal()"
+                    class="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 min-h-[40px] py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition cursor-pointer">
+                <i class="fa-solid fa-file-excel"></i>
+                <span>Import Excel</span>
+            </button>
+            <button type="button" onclick="openErrorFormModal()"
+                    class="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-2 px-4 min-h-[40px] py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white border border-sky-500 text-xs font-semibold shadow-sm transition cursor-pointer">
+                <i class="fa-solid fa-plus"></i>
+                <span>Thêm Mã Lỗi Mới</span>
+            </button>
+            {% endif %}
+        </div>
+    </div>
+
+    {% if error_msg %}
+    <div class="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-300 text-xs font-medium">
+        <i class="fa-solid fa-circle-exclamation mr-1.5"></i> {{ error_msg }}
+    </div>
+    {% endif %}
+
+    <!-- 2. THANH TÌM KIẾM & BỘ LỌC NHANH -->
+    <div class="bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm space-y-3.5">
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+            <!-- Ô tìm kiếm realtime -->
+            <div class="md:col-span-6 relative">
+                <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none"></i>
+                <input type="text" id="errSearchInput"
+                       value="{{ request.query_params.get('q', '') }}"
+                       placeholder="Nhập mã lỗi (0x97, 5B00, SC 542...), model (L3210, iX6770...) hoặc triệu chứng..."
+                       autocomplete="off"
+                       class="w-full h-10 pl-9 pr-9 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-sky-500 outline-none">
+                <button type="button" id="btnClearSearch" onclick="clearSearchInput()"
+                        class="hidden absolute right-1 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs cursor-pointer"
+                        title="Xóa từ khóa">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <!-- Lọc Danh mục -->
+            <div class="md:col-span-3">
+                <select id="errCategoryFilter"
+                        class="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-200 outline-none cursor-pointer">
+                    <option value="">-- Tất cả dòng thiết bị --</option>
+                    {% for cat in categories %}
+                    <option value="{{ cat }}" {% if request.query_params.get('category') == cat %}selected{% endif %}>{{ cat }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Lọc Mức độ xử lý -->
+            <div class="md:col-span-3">
+                <select id="errSeverityFilter"
+                        class="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-200 outline-none cursor-pointer">
+                    <option value="">-- Tất cả mức độ xử lý --</option>
+                    <option value="software" {% if request.query_params.get('severity') == 'software' %}selected{% endif %}>Phần mềm / Reset</option>
+                    <option value="cleaning" {% if request.query_params.get('severity') == 'cleaning' %}selected{% endif %}>Vệ sinh / Bảo dưỡng</option>
+                    <option value="hardware" {% if request.query_params.get('severity') == 'hardware' %}selected{% endif %}>Thay thế linh kiện</option>
+                </select>
+            </div>
+        </div>
+
+        <!-- Dải nút chọn Hãng (cuộn ngang mượt trên mobile) -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
+          <div id="brandPills" class="min-w-0 flex-1 w-full flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
+                {% set active_brand = (request.query_params.get('brand') or 'ALL') | upper %}
+                <button type="button" data-brand="ALL"
+                        class="brand-pill px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wide shrink-0 transition cursor-pointer {% if active_brand == 'ALL' %}bg-sky-600 text-white shadow-sm{% else %}bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700{% endif %}">
+                    Tất cả hãng
+                </button>
+                {% for b in brands %}
+                <button type="button" data-brand="{{ b }}"
+                        class="brand-pill px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wide shrink-0 transition cursor-pointer {% if active_brand == (b | upper) %}bg-sky-600 text-white shadow-sm{% else %}bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700{% endif %}">
+                    {{ b }}
+                </button>
+                {% endfor %}
+            </div>
+
+            <div class="text-[11px] text-slate-500 dark:text-slate-400 shrink-0 font-medium">
+                Hiển thị <strong id="visibleCount" class="text-sky-600 dark:text-sky-400">{{ (items or []) | length }}</strong> mã lỗi
+            </div>
+        </div>
+    </div>
+
+    <!-- 3. DANH SÁCH THẺ MÃ LỖI -->
+    <div id="errorCardsGrid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+
+    <!-- Trạng thái trống -->
+    <div id="emptyStateBox" class="hidden bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center space-y-2">
+        <i class="fa-solid fa-magnifying-glass text-2xl text-slate-400"></i>
+        <p class="text-sm font-semibold text-slate-700 dark:text-slate-200">Không tìm thấy mã lỗi phù hợp</p>
+        <p class="text-xs text-slate-500 dark:text-slate-400">Thử tìm bằng mã lỗi ngắn gọn hơn (ví dụ: 0x97, 5B00, B200) hoặc chọn "Tất cả hãng".</p>
+    </div>
+
+</div>
+
+<!-- =========================================================
+     MODAL CHI TIẾT QUY TRÌNH XỬ LÝ & CHECKLIST KTV
+     ========================================================= -->
+<div id="detailModal" class="hidden fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto overscroll-contain print:static print:inset-auto print:bg-transparent print:backdrop-blur-none print:p-0 print:overflow-visible print:block">
+    <div id="detailModalBox" class="w-full max-w-3xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-2.5rem)] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden my-auto print:max-h-none print:max-w-none print:border-0 print:shadow-none print:rounded-none print:overflow-visible">
+        <!-- Header Modal -->
+        <div class="shrink-0 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
+            <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 mb-1.5">
+                    <span id="mdBrand" class="px-2.5 py-0.5 rounded-md text-[11px] font-extrabold uppercase bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30 whitespace-nowrap"></span>
+                    <span id="mdSeverity" class="px-2.5 py-0.5 rounded-md text-[11px] font-bold"></span>
+                    <span id="mdCategory" class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"></span>
+                </div>
+                <h2 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex flex-wrap items-baseline gap-x-2 gap-y-0.5 leading-snug break-words">
+                    <span id="mdCode" class="font-mono text-rose-600 dark:text-rose-400 shrink-0"></span>
+                    <span class="text-slate-400 dark:text-slate-500">—</span>
+                    <span id="mdTitle" class="min-w-0 break-words"></span>
+                </h2>
+                <p id="mdModels" class="text-xs text-slate-500 dark:text-slate-400 mt-1 break-words"></p>
+            </div>
+
+            <button type="button" onclick="closeDetailModal()" title="Đóng" aria-label="Đóng"
+                    class="no-print shrink-0 w-9 h-9 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 flex items-center justify-center transition cursor-pointer">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+
+        <!-- Body Modal -->
+        <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4 text-xs print:max-h-none print:overflow-visible">
+            <!-- Triệu chứng -->
+            <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800">
+                <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+                    <i class="fa-solid fa-eye text-sky-500 mr-1"></i> Dấu hiệu / Triệu chứng nhận biết
+                </div>
+                <p id="mdSymptoms" class="text-slate-800 dark:text-slate-200 leading-relaxed break-words"></p>
+            </div>
+
+            <!-- Nguyên nhân -->
+            <div>
+                <h3 class="text-[11px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400 mb-2">
+                    <i class="fa-solid fa-magnifying-glass-chart mr-1"></i> Nguyên nhân thường gặp
+                </h3>
+                <ul id="mdCauses" class="space-y-1.5 pl-4 list-disc text-slate-700 dark:text-slate-300 leading-relaxed break-words"></ul>
+            </div>
+
+            <!-- Checklist từng bước -->
+            <div>
+                <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 mb-2">
+                    <h3 class="text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                        <i class="fa-solid fa-list-check mr-1"></i> Quy trình kiểm tra &amp; xử lý (Tick từng bước)
+                    </h3>
+                    <span id="mdChecklistProgress" class="no-print shrink-0 whitespace-nowrap text-[11px] font-mono text-slate-500 dark:text-slate-400"></span>
+                </div>
+                <div id="mdSteps" class="space-y-2 break-words"></div>
+            </div>
+
+            <!-- Linh kiện / Vật tư kho liên quan -->
+            <div id="mdPartsBox" class="p-3.5 rounded-xl bg-indigo-500/10 border border-indigo-500/25 flex items-start gap-2.5">
+                <i class="fa-solid fa-microchip text-indigo-500 dark:text-indigo-400 mt-0.5 shrink-0"></i>
+                <div class="min-w-0 flex-1">
+                    <div class="text-[11px] font-bold uppercase text-indigo-700 dark:text-indigo-300">Linh kiện / Công cụ có thể thay thế</div>
+                    <div id="mdParts" class="text-slate-800 dark:text-slate-200 font-medium mt-0.5 leading-relaxed break-words"></div>
+                </div>
+            </div>
+
+            <!-- Xem trước nội dung gửi Zalo -->
+            <div class="no-print p-3.5 rounded-xl bg-sky-500/10 border border-sky-500/25 space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-[11px] font-bold uppercase text-sky-700 dark:text-sky-300">
+                        <i class="fa-solid fa-comment-dots mr-1"></i> Mẫu tin nhắn phản hồi khách qua Zalo
+                    </span>
+                    <button type="button" id="btnModalCopyZalo"
+                            class="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3 min-h-[34px] py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-semibold transition cursor-pointer">
+                        <i class="fa-regular fa-copy"></i> Copy gửi Zalo
+                    </button>
+                </div>
+                <pre id="mdZaloPreview" class="whitespace-pre-wrap break-words overflow-x-auto font-sans text-xs leading-relaxed text-slate-800 dark:text-slate-200 bg-white/80 dark:bg-slate-950/70 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800"></pre>
+            </div>
+        </div>
+
+        <!-- Footer Modal -->
+        <div class="no-print shrink-0 px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex flex-wrap items-center justify-between gap-2.5">
+            <div class="min-w-0 text-[11px] text-slate-500 dark:text-slate-400 break-words" id="mdAuditInfo"></div>
+            <div class="flex flex-wrap items-center gap-2 ml-auto">
+                <button type="button" onclick="window.print()"
+                        class="whitespace-nowrap inline-flex items-center justify-center gap-1.5 px-3.5 min-h-[40px] py-2 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold transition cursor-pointer">
+                    <i class="fa-solid fa-print"></i> In phiếu A4
+                </button>
+                <button type="button" onclick="closeDetailModal()"
+                        class="whitespace-nowrap inline-flex items-center justify-center gap-1.5 px-4 min-h-[40px] py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition cursor-pointer">
+                    Đóng
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- =========================================================
+     MODAL THÊM / SỬA MÃ LỖI (CHỈ HIỂN THỊ KHI CÓ QUYỀN QUẢN LÝ)
+     ========================================================= -->
+{% if _can_manage %}
+<div id="errorFormModal" class="hidden fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto overscroll-contain">
+    <div class="w-full max-w-2xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-2.5rem)] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden my-auto">
+        <div class="shrink-0 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+            <h2 id="formModalTitle" class="min-w-0 text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2 leading-snug">
+                <i class="fa-solid fa-circle-plus text-sky-500 shrink-0"></i>
+                <span class="truncate">Thêm Mã Lỗi Máy In Mới</span>
+            </h2>
+            <button type="button" onclick="closeErrorFormModal()" title="Đóng" aria-label="Đóng"
+                    class="shrink-0 w-9 h-9 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 flex items-center justify-center transition cursor-pointer">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+
+        <form id="errorCodeForm" onsubmit="submitErrorCodeForm(event)" class="flex flex-col flex-1 min-h-0 text-xs">
+            <input type="hidden" id="frmId" value="">
+
+            <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-3.5">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                        <label for="frmBrand" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Hãng sản xuất *</label>
+                        <select id="frmBrand" required
+                                class="w-full h-10 sm:h-9 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-sm sm:text-xs focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition">
+                            {% for b in brands %}
+                            <option value="{{ b }}">{{ b }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div>
+                        <label for="frmCode" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Mã lỗi (Error Code) *</label>
+                        <input type="text" id="frmCode" required autocomplete="off" placeholder="VD: 0x97, 5B00, SC 542..."
+                               class="w-full h-10 sm:h-9 px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm sm:text-xs font-mono font-bold focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition">
+                    </div>
+
+                    <div>
+                        <label for="frmSeverity" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Mức độ xử lý *</label>
+                        <select id="frmSeverity" required
+                                class="w-full h-10 sm:h-9 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-sm sm:text-xs focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition">
+                            <option value="software">Phần mềm / Reset</option>
+                            <option value="cleaning">Vệ sinh / Bảo dưỡng</option>
+                            <option value="hardware">Thay thế linh kiện</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                        <label for="frmCategory" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Dòng thiết bị</label>
+                        <select id="frmCategory"
+                                class="w-full h-10 sm:h-9 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-sm sm:text-xs focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition">
+                            {% for cat in categories %}
+                            <option value="{{ cat }}">{{ cat }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="sm:col-span-2">
+                        <label for="frmModels" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Các model máy áp dụng</label>
+                        <input type="text" id="frmModels" autocomplete="off" placeholder="VD: L3110, L3210, L3250, L8050, L18050..."
+                               class="w-full h-10 sm:h-9 px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm sm:text-xs focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition">
+                    </div>
+                </div>
+
+                <div>
+                    <label for="frmTitle" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Tên lỗi / Tóm tắt ngắn *</label>
+                    <input type="text" id="frmTitle" required placeholder="VD: Tràn bộ đếm mực thải (Waste Ink Counter Full)"
+                           class="w-full h-10 sm:h-9 px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm sm:text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition">
+                </div>
+
+                <div>
+                    <label for="frmSymptoms" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Triệu chứng / Đèn báo / Màn hình</label>
+                    <textarea id="frmSymptoms" rows="2" placeholder="Mô tả hiện tượng đèn nháy hoặc thông báo trên màn hình máy tính..."
+                              class="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm sm:text-xs resize-y focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition"></textarea>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label for="frmCauses" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Nguyên nhân (mỗi dòng 1 ý)</label>
+                        <textarea id="frmCauses" rows="4" placeholder="Dòng 1: Nguyên nhân 1&#10;Dòng 2: Nguyên nhân 2"
+                                  class="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm sm:text-xs resize-y focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition"></textarea>
+                    </div>
+
+                    <div>
+                        <label for="frmSteps" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Các bước xử lý (mỗi dòng 1 bước)</label>
+                        <textarea id="frmSteps" rows="4" placeholder="Bước 1: ...&#10;Bước 2: ..."
+                                  class="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm sm:text-xs resize-y focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition"></textarea>
+                    </div>
+                </div>
+
+                <div>
+                    <label for="frmParts" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Linh kiện / Vật tư kho / Phần mềm cần dùng</label>
+                    <input type="text" id="frmParts" placeholder="VD: Đầu phun Epson / Cáp FFC / Phần mềm Adjustment Program"
+                           class="w-full h-10 sm:h-9 px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm sm:text-xs focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition">
+                </div>
+
+                <div>
+                    <label for="frmZalo" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                        Mẫu tin nhắn Zalo gửi khách (để trống nếu muốn hệ thống tự tạo mẫu chuẩn)
+                    </label>
+                    <textarea id="frmZalo" rows="3" placeholder="Dạ chào anh/chị, máy in báo lỗi..."
+                              class="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm sm:text-xs resize-y focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition"></textarea>
+                </div>
+            </div>
+
+            <div class="shrink-0 px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-end gap-2.5">
+                <button type="button" onclick="closeErrorFormModal()"
+                        class="px-4 min-h-[40px] py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition cursor-pointer">
+                    Hủy
+                </button>
+                <button type="submit" id="btnSubmitErrorForm"
+                        class="inline-flex items-center justify-center gap-1.5 px-4 min-h-[40px] py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold shadow-sm transition cursor-pointer disabled:opacity-60">
+                    <i class="fa-solid fa-floppy-disk"></i>
+                    <span>Lưu Mã Lỗi</span>
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+
+{% if _can_manage %}
+<div id="importExcelModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto overscroll-contain">
+    <div class="w-full max-w-lg max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-2rem)] flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden my-auto">
+        <div class="shrink-0 flex items-start justify-between gap-3 px-4 sm:px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+            <div class="min-w-0">
+                <h3 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <i class="fa-solid fa-file-excel text-emerald-600 dark:text-emerald-400 shrink-0"></i>
+                    <span>Import Danh Sách Mã Lỗi Từ Excel</span>
+                </h3>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Hỗ trợ định dạng .xlsx, tối đa 5 MB / 2.000 dòng mỗi lần nhập.</p>
+            </div>
+            <button type="button" onclick="closeImportModal()" class="shrink-0 w-9 h-9 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer" title="Đóng">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+
+        <form id="importExcelForm" onsubmit="submitImportExcel(event)" class="p-4 sm:p-5 space-y-4 overflow-y-auto overscroll-contain flex-1 min-h-0">
+            <div class="rounded-xl bg-sky-50 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/25 px-3.5 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-3">
+                <p class="text-xs leading-snug text-sky-800 dark:text-sky-200">
+                    Tải file mẫu có sẵn cột, dropdown và hướng dẫn nhập.
+                </p>
+                <a href="/inventory/ma-loi/api/import-template" download="mau_import_ma_loi_may_in.xlsx"
+                   class="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3 min-h-[36px] py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-sky-300 dark:border-sky-500/40 text-xs text-sky-700 dark:text-sky-300 font-semibold hover:bg-sky-100 dark:hover:bg-sky-500/20 transition">
+                    <i class="fa-solid fa-download"></i>
+                    <span>File mẫu</span>
+                </a>
+            </div>
+
+            <div>
+                <span class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Chọn file Excel (.xlsx) *</span>
+                <label for="importExcelFile"
+                       class="flex items-center justify-between gap-3 w-full px-3.5 py-3 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 hover:border-emerald-500 hover:bg-emerald-50/40 dark:hover:bg-emerald-500/10 transition cursor-pointer overflow-hidden">
+                    <input type="file" id="importExcelFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none;" onchange="handleImportFileChange(this)">
+                    <div class="flex items-center gap-3 min-w-0 flex-1">
+                        <span class="shrink-0 inline-flex items-center justify-center w-9 h-9 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-emerald-600 dark:text-emerald-400">
+                            <i class="fa-solid fa-file-arrow-up text-sm"></i>
+                        </span>
+                        <div class="min-w-0 flex-1">
+                            <p id="importFileName" class="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">Chưa có tệp nào được chọn</p>
+                            <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Nhấn để chọn file .xlsx từ thiết bị</p>
+                        </div>
+                    </div>
+                    <span class="shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                        Chọn tệp
+                    </span>
+                </label>
+            </div>
+
+            <div class="space-y-2">
+                <p class="text-xs font-semibold text-slate-700 dark:text-slate-300">Khi trùng Hãng + Mã lỗi:</p>
+                <label class="flex items-start gap-3 w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/40 hover:border-emerald-400 transition cursor-pointer">
+                    <input type="radio" name="importMode" value="skip" checked
+                           style="width:16px !important;height:16px !important;min-width:16px !important;min-height:16px !important;max-width:16px !important;max-height:16px !important;padding:0 !important;margin:2px 0 0 0 !important;flex:0 0 16px !important;box-shadow:none !important;accent-color:#059669;">
+                    <span class="min-w-0 text-xs leading-snug text-slate-700 dark:text-slate-200">
+                        <strong class="font-semibold text-slate-900 dark:text-white">Bỏ qua dòng trùng</strong>
+                        <span class="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Giữ nguyên dữ liệu hiện có trong hệ thống</span>
+                    </span>
+                </label>
+                <label class="flex items-start gap-3 w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/40 hover:border-emerald-400 transition cursor-pointer">
+                    <input type="radio" name="importMode" value="update"
+                           style="width:16px !important;height:16px !important;min-width:16px !important;min-height:16px !important;max-width:16px !important;max-height:16px !important;padding:0 !important;margin:2px 0 0 0 !important;flex:0 0 16px !important;box-shadow:none !important;accent-color:#059669;">
+                    <span class="min-w-0 text-xs leading-snug text-slate-700 dark:text-slate-200">
+                        <strong class="font-semibold text-slate-900 dark:text-white">Cập nhật đè</strong>
+                        <span class="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Ghi đè thông tin mới từ file Excel vào mã đã có</span>
+                    </span>
+                </label>
+            </div>
+
+            <div id="importResultBox" class="hidden rounded-xl border p-3 text-xs space-y-2 break-words"></div>
+
+            <div class="flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
+                <button type="button" onclick="closeImportModal()"
+                        class="px-4 min-h-[40px] py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition cursor-pointer">
+                    Đóng
+                </button>
+                <button type="submit" id="btnSubmitImport"
+                        class="inline-flex items-center gap-2 px-4 min-h-[40px] py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition cursor-pointer disabled:opacity-60">
+                    <i class="fa-solid fa-upload"></i>
+                    <span>Bắt đầu Import</span>
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+
+<!-- Toast thông báo copy -->
+<div id="copyToast" class="hidden fixed bottom-20 right-4 z-[60] px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold shadow-xl flex items-center gap-2">
+    <i class="fa-solid fa-circle-check"></i>
+    <span id="copyToastText">Đã sao chép nội dung!</span>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script id="error-codes-data" type="application/json">
+    {{ {
+        "items": items | default([], true),
+        "can_manage": _can_manage,
+        "selected_brand": (request.query_params.get('brand') or 'ALL') | upper
+    } | tojson | safe }}
+</script>
+
+<script>
+const PAGE_BOOTSTRAP = (() => {
+    try {
+        return JSON.parse(document.getElementById('error-codes-data')?.textContent || '{}');
+    } catch (e) {
+        console.error('Lỗi parse dữ liệu mã lỗi:', e);
+        return {};
+    }
+})();
+
+const CAN_MANAGE = Boolean(PAGE_BOOTSTRAP.can_manage);
+let allErrorCodes = Array.isArray(PAGE_BOOTSTRAP.items) ? PAGE_BOOTSTRAP.items : [];
+let selectedBrand = String(PAGE_BOOTSTRAP.selected_brand || 'ALL').toUpperCase();
+
+const SEVERITY_META = {
+    software: {
+        label: 'Phần mềm / Reset',
+        badgeClass: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30',
+        icon: 'fa-solid fa-laptop-code'
+    },
+    cleaning: {
+        label: 'Vệ sinh / Bảo dưỡng',
+        badgeClass: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30',
+        icon: 'fa-solid fa-broom'
+    },
+    hardware: {
+        label: 'Thay thế linh kiện',
+        badgeClass: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30',
+        icon: 'fa-solid fa-microchip'
+    }
+};
+
+function escHtml(str) {
+    return String(str ?? '').replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+}
+
+function normSearch(str) {
+    return String(str || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/Đ/g, 'D')
+        .toLowerCase()
+        .trim();
+}
+
+function showToast(msg) {
+    const toast = document.getElementById('copyToast');
+    const text = document.getElementById('copyToastText');
+    if (!toast || !text) return;
+    text.textContent = msg;
+    toast.classList.remove('hidden');
+    clearTimeout(window._toastTimer);
+    window._toastTimer = setTimeout(() => toast.classList.add('hidden'), 2400);
+}
+
+async function copyText(text, successMsg = 'Đã sao chép vào bộ nhớ tạm!') {
+    try {
+        if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+        } else {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.cssText = 'position:fixed;opacity:0;top:0;left:0';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            ta.remove();
+        }
+        showToast(successMsg);
+    } catch (_) {
+        alert('Không thể sao chép tự động, vui lòng bôi đen sao chép thủ công.');
+    }
+}
+
+function buildZaloMessage(item) {
+    if (item.zalo_template && item.zalo_template.trim()) {
+        return item.zalo_template.trim();
+    }
+    const steps = Array.isArray(item.steps) ? item.steps.slice(0, 3) : [];
+    const stepsText = steps.length
+        ? '\nHướng xử lý nhanh:\n' + steps.map((s, i) => `${i + 1}. ${s}`).join('\n')
+        : '';
+    return `Dạ chào anh/chị, máy in ${item.brand_name} báo mã lỗi [${item.error_code}] (${item.title}).`
+        + (item.symptoms ? `\nHiện tượng: ${item.symptoms}` : '')
+        + stepsText
+        + `\nNếu cần hỗ trợ trực tiếp hoặc từ xa, anh/chị nhắn lại để kỹ thuật Máy In Đại Thành hỗ trợ ngay ạ!`;
+}
+
+function getFilteredItems() {
+    const q = normSearch(document.getElementById('errSearchInput')?.value || '');
+    const cat = (document.getElementById('errCategoryFilter')?.value || '').trim();
+    const sev = (document.getElementById('errSeverityFilter')?.value || '').trim();
+
+    return allErrorCodes.filter(item => {
+        if (selectedBrand !== 'ALL' && (item.brand_name || '').toUpperCase() !== selectedBrand) {
+            return false;
+        }
+        if (cat && (item.category || '') !== cat) {
+            return false;
+        }
+        if (sev && (item.severity || '') !== sev) {
+            return false;
+        }
+        if (q) {
+            const hay = normSearch([
+                item.error_code,
+                item.brand_name,
+                item.models_applied,
+                item.title,
+                item.symptoms,
+                item.parts_needed
+            ].join(' '));
+            if (!hay.includes(q)) return false;
+        }
+        return true;
+    });
+}
+
+function renderCards() {
+    const grid = document.getElementById('errorCardsGrid');
+    const emptyBox = document.getElementById('emptyStateBox');
+    const countEl = document.getElementById('visibleCount');
+    if (!grid) return;
+
+    const list = getFilteredItems();
+    if (countEl) countEl.textContent = list.length;
+
+    if (!list.length) {
+        grid.innerHTML = '';
+        emptyBox?.classList.remove('hidden');
+        return;
+    }
+
+    emptyBox?.classList.add('hidden');
+
+    grid.innerHTML = list.map(item => {
+        const sev = SEVERITY_META[item.severity] || SEVERITY_META.software;
+        const modelsText = item.models_applied ? escHtml(item.models_applied) : 'Áp dụng chung dòng máy';
+        const partsBadge = item.parts_needed
+            ? `<div class="text-[11px] text-indigo-600 dark:text-indigo-300 bg-indigo-500/10 border border-indigo-500/20 rounded-lg px-2.5 py-1.5 truncate" title="${escHtml(item.parts_needed)}">
+                   <i class="fa-solid fa-wrench mr-1"></i> ${escHtml(item.parts_needed)}
+               </div>`
+            : '';
+
+        const manageBtns = CAN_MANAGE
+            ? `<button type="button" data-action="edit" data-id="${escHtml(item.id)}"
+                       class="p-2 rounded-lg bg-slate-100 hover:bg-amber-500/15 text-slate-600 hover:text-amber-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:text-amber-300 transition cursor-pointer"
+                       title="Sửa mã lỗi">
+                   <i class="fa-solid fa-pen-to-square text-xs"></i>
+               </button>
+               <button type="button" data-action="delete" data-id="${escHtml(item.id)}"
+                       class="p-2 rounded-lg bg-slate-100 hover:bg-rose-500/15 text-slate-600 hover:text-rose-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:text-rose-300 transition cursor-pointer"
+                       title="Xóa mã lỗi">
+                   <i class="fa-solid fa-trash-can text-xs"></i>
+               </button>`
+            : '';
+
+        return `
+        <article class="err-card bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 hover:border-sky-500/50 rounded-2xl p-4 shadow-sm flex flex-col justify-between gap-3.5">
+            <div class="space-y-2.5">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-1.5">
+                        <span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/25">
+                            ${escHtml(item.brand_name)}
+                        </span>
+                        <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                            ${escHtml(item.category || 'In phun')}
+                        </span>
+                    </div>
+                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold ${sev.badgeClass}">
+                        <i class="${sev.icon}"></i> ${sev.label}
+                    </span>
+                </div>
+
+                <div>
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="font-mono text-base font-extrabold text-rose-600 dark:text-rose-400 tracking-tight">
+                            ${escHtml(item.error_code)}
+                        </span>
+                        <button type="button" data-action="copy-code" data-id="${escHtml(item.id)}"
+                                class="text-[11px] text-slate-400 hover:text-sky-500 px-1.5 py-0.5 rounded cursor-pointer" title="Copy mã lỗi">
+                            <i class="fa-regular fa-copy"></i>
+                        </button>
+                    </div>
+                    <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100 leading-snug mt-0.5">
+                        ${escHtml(item.title)}
+                    </h3>
+                </div>
+
+                <div class="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1" title="${modelsText}">
+                    <i class="fa-solid fa-print text-slate-400 mr-1"></i> ${modelsText}
+                </div>
+
+                ${item.symptoms ? `<p class="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-relaxed">${escHtml(item.symptoms)}</p>` : ''}
+
+                ${partsBadge}
+            </div>
+
+            <div class="pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
+                <button type="button" data-action="copy-zalo" data-id="${escHtml(item.id)}"
+                        class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/25 text-[11px] font-bold transition cursor-pointer">
+                    <i class="fa-solid fa-comment-dots"></i>
+                    <span>Copy gửi Zalo</span>
+                </button>
+
+                <div class="flex items-center gap-1.5">
+                    <button type="button" data-action="detail" data-id="${escHtml(item.id)}"
+                            class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white text-[11px] font-semibold transition cursor-pointer">
+                        <i class="fa-solid fa-list-check text-emerald-400"></i>
+                        <span>Quy trình</span>
+                    </button>
+                    ${manageBtns}
+                </div>
+            </div>
+        </article>`;
+    }).join('');
+}
+
+function copyZaloForItem(id) {
+    const item = allErrorCodes.find(x => String(x.id) === String(id));
+    if (!item) return;
+    copyText(buildZaloMessage(item), `Đã copy hướng dẫn Zalo cho mã ${item.error_code}!`);
+}
+
+function openDetailModal(id) {
+    const item = allErrorCodes.find(x => String(x.id) === String(id));
+    if (!item) return;
+
+    const sev = SEVERITY_META[item.severity] || SEVERITY_META.software;
+    document.getElementById('mdBrand').textContent = item.brand_name || '';
+    const sevEl = document.getElementById('mdSeverity');
+    sevEl.className = `px-2.5 py-0.5 rounded-md text-[11px] font-bold inline-flex items-center gap-1 ${sev.badgeClass}`;
+    sevEl.innerHTML = `<i class="${sev.icon}"></i> ${sev.label}`;
+
+    document.getElementById('mdCategory').textContent = item.category || 'In phun';
+    document.getElementById('mdCode').textContent = item.error_code || '';
+    document.getElementById('mdTitle').textContent = item.title || '';
+    document.getElementById('mdModels').textContent = item.models_applied
+        ? `Model áp dụng: ${item.models_applied}`
+        : 'Áp dụng chung các dòng máy cùng hãng';
+
+    document.getElementById('mdSymptoms').textContent = item.symptoms || 'Chưa cập nhật mô tả triệu chứng chi tiết.';
+
+    const causesEl = document.getElementById('mdCauses');
+    const causes = Array.isArray(item.causes) && item.causes.length ? item.causes : ['Chưa cập nhật danh sách nguyên nhân.'];
+    causesEl.innerHTML = causes.map(c => `<li>${escHtml(c)}</li>`).join('');
+
+    const stepsEl = document.getElementById('mdSteps');
+    const steps = Array.isArray(item.steps) ? item.steps : [];
+    const progEl = document.getElementById('mdChecklistProgress');
+
+    function updateProgress() {
+        if (!progEl) return;
+        const total = steps.length;
+        const done = stepsEl.querySelectorAll('input[type="checkbox"]:checked').length;
+        progEl.textContent = total ? `Hoàn thành: ${done}/${total} bước` : '';
+    }
+
+    if (steps.length) {
+        stepsEl.innerHTML = steps.map((st, idx) => `
+            <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 cursor-pointer hover:border-emerald-500/40 transition">
+                <input type="checkbox" class="mt-0.5 w-4 h-4 rounded text-emerald-600 focus:ring-0 cursor-pointer shrink-0">
+                <span class="text-slate-800 dark:text-slate-200 leading-relaxed">
+                    <strong class="text-emerald-600 dark:text-emerald-400">Bước ${idx + 1}:</strong> ${escHtml(st)}
+                </span>
+            </label>
+        `).join('');
+        stepsEl.querySelectorAll('input[type="checkbox"]').forEach(cb => cb.addEventListener('change', updateProgress));
+        updateProgress();
+    } else {
+        stepsEl.innerHTML = '<p class="text-slate-500 italic">Chưa cập nhật các bước xử lý.</p>';
+        if (progEl) progEl.textContent = '';
+    }
+
+    const partsBox = document.getElementById('mdPartsBox');
+    if (item.parts_needed) {
+        partsBox.classList.remove('hidden');
+        document.getElementById('mdParts').textContent = item.parts_needed;
+    } else {
+        partsBox.classList.add('hidden');
+    }
+
+    const zaloMsg = buildZaloMessage(item);
+    document.getElementById('mdZaloPreview').textContent = zaloMsg;
+    document.getElementById('btnModalCopyZalo').onclick = () => copyText(zaloMsg, `Đã copy hướng dẫn Zalo cho mã ${item.error_code}!`);
+
+    document.getElementById('mdAuditInfo').textContent = item.updated_by
+        ? `Cập nhật gần nhất bởi: ${item.updated_by}`
+        : '';
+
+    document.getElementById('detailModal').classList.remove('hidden');
+}
+
+function closeDetailModal() {
+    document.getElementById('detailModal')?.classList.add('hidden');
+}
+
+function clearSearchInput() {
+    const inp = document.getElementById('errSearchInput');
+    if (!inp) return;
+    inp.value = '';
+    document.getElementById('btnClearSearch')?.classList.add('hidden');
+    renderCards();
+}
+
+// CRUD Form cho Quản trị kỹ thuật (khi CAN_MANAGE = true)
+function openErrorFormModal(editId = null) {
+    if (!CAN_MANAGE) return;
+    const modal = document.getElementById('errorFormModal');
+    const form = document.getElementById('errorCodeForm');
+    const titleEl = document.getElementById('formModalTitle');
+    if (!modal || !form) return;
+
+    form.reset();
+    document.getElementById('frmId').value = '';
+    function setSelectIgnoreCase(sel, target, fallbackList = []) {
+        if (!sel) return;
+        const candidates = [target, ...fallbackList].map(v => String(v || '').trim().toUpperCase()).filter(Boolean);
+        for (const c of candidates) {
+            const opt = Array.from(sel.options).find(o => o.value.trim().toUpperCase() === c);
+            if (opt) { sel.value = opt.value; return; }
+        }
+        if (sel.options.length) sel.selectedIndex = 0;
+    }
+    if (editId) {
+        const item = allErrorCodes.find(x => String(x.id) === String(editId));
+        if (!item) return;
+        titleEl.innerHTML = `<i class="fa-solid fa-pen-to-square text-amber-400"></i> <span>Cập Nhật Mã Lỗi: ${escHtml(item.error_code)}</span>`;
+        document.getElementById('frmId').value = item.id;
+        const brandSel = document.getElementById('frmBrand');
+        setSelectIgnoreCase(brandSel, item.brand_name, ['EPSON', 'KHÁC']);
+      
+
+        document.getElementById('frmCode').value = item.error_code || '';
+        document.getElementById('frmSeverity').value = item.severity || 'software';
+
+        const catSel = document.getElementById('frmCategory');
+        setSelectIgnoreCase(catSel, item.category, ['In phun', 'Thiết bị khác']);
+        document.getElementById('frmModels').value = item.models_applied || '';
+        document.getElementById('frmTitle').value = item.title || '';
+        document.getElementById('frmSymptoms').value = item.symptoms || '';
+        document.getElementById('frmCauses').value = Array.isArray(item.causes) ? item.causes.join('\n') : '';
+        document.getElementById('frmSteps').value = Array.isArray(item.steps) ? item.steps.join('\n') : '';
+        document.getElementById('frmParts').value = item.parts_needed || '';
+        document.getElementById('frmZalo').value = item.zalo_template || '';
+    } else {
+        titleEl.innerHTML = '<i class="fa-solid fa-circle-plus text-sky-500"></i> <span>Thêm Mã Lỗi Máy In Mới</span>';
+        if (selectedBrand !== 'ALL') {
+            setSelectIgnoreCase(document.getElementById('frmBrand'), selectedBrand);
+        }
+    }
+
+    modal.classList.remove('hidden');
+}
+
+function closeErrorFormModal() {
+    document.getElementById('errorFormModal')?.classList.add('hidden');
+}
+
+async function parseJsonSafe(res) {
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.includes('application/json')) {
+        return { success: false, message: `Máy chủ trả về phản hồi không hợp lệ (HTTP ${res.status}).` };
+    }
+    try {
+        return await res.json();
+    } catch (_) {
+        return { success: false, message: 'Không thể đọc dữ liệu JSON từ máy chủ.' };
+    }
+}
+
+function handleImportFileChange(input) {
+    const label = document.getElementById('importFileName');
+    if (!label) return;
+    const file = input?.files?.[0];
+    if (!file) {
+        label.textContent = 'Chưa có tệp nào được chọn';
+        return;
+    }
+    const sizeKb = (file.size / 1024).toFixed(1);
+    label.textContent = `${file.name} (${sizeKb} KB)`;
+}
+
+function openImportModal() {
+    if (!CAN_MANAGE) return;
+    document.getElementById('importExcelForm')?.reset();
+    handleImportFileChange(document.getElementById('importExcelFile'));
+    const box = document.getElementById('importResultBox');
+    if (box) { box.classList.add('hidden'); box.innerHTML = ''; }
+    document.getElementById('importExcelModal')?.classList.remove('hidden');
+}
+
+function closeImportModal() {
+    document.getElementById('importExcelModal')?.classList.add('hidden');
+}
+
+async function submitImportExcel(e) {
+    e.preventDefault();
+    if (!CAN_MANAGE) return;
+    const file = document.getElementById('importExcelFile')?.files?.[0];
+    if (!file) { alert('Vui lòng chọn file Excel (.xlsx)!'); return; }
+    const mode = document.querySelector('input[name="importMode"]:checked')?.value || 'skip';
+    const btn = document.getElementById('btnSubmitImport');
+    const box = document.getElementById('importResultBox');
+    const origHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>Đang xử lý...</span>';
+    if (box) { box.classList.add('hidden'); box.innerHTML = ''; }
+
+    try {
+        const fd = new FormData();
+        fd.append('file', file);
+        if (!file.name.toLowerCase().endsWith('.xlsx')) {
+            alert('Chỉ hỗ trợ định dạng file Excel (.xlsx)!');
+            return;
+        }
+        if (file.size > 5 * 1024 * 1024) {
+            alert('File vượt quá dung lượng tối đa 5 MB!');
+            return;
+        }
+        fd.append('mode', mode);
+        const res = await fetch('/inventory/ma-loi/api/import-excel', { method: 'POST', body: fd });
+        if (res.status === 401) return;
+        const json = await parseJsonSafe(res);
+        if (!res.ok || !json.success) {
+            if (box) {
+                box.className = 'rounded-xl border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-200 space-y-1';
+                box.innerHTML = `<div class="font-bold">❌ ${escHtml(json.message || 'Import thất bại!')}</div>`;
+            }
+            return;
+        }
+
+        const errList = Array.isArray(json.errors) ? json.errors : [];
+        const errHtml = errList.length
+            ? `<div class="max-h-36 overflow-y-auto space-y-1 pt-1 border-t border-emerald-200 dark:border-emerald-500/25">` +
+              errList.map(er => `<div class="text-rose-600 dark:text-rose-300">• Dòng ${escHtml(er.row)}${er.error_code ? ` (${escHtml(er.error_code)})` : ''}: ${escHtml(er.reason)}</div>`).join('') +
+              `</div>`
+            : '';
+        if (box) {
+            box.className = 'rounded-xl border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-500/10 p-3 text-xs text-emerald-800 dark:text-emerald-200 space-y-2';
+            box.innerHTML = `<div class="font-bold">✅ ${escHtml(json.message)}</div>${errHtml}`;
+        }
+
+        const sum = json.summary || {};
+        if ((sum.inserted || 0) > 0 || (sum.updated || 0) > 0) {
+            const listRes = await fetch('/inventory/ma-loi/api/list');
+            if (listRes.status === 401) return;
+            const listJson = await parseJsonSafe(listRes);
+            if (listRes.ok && listJson.success && Array.isArray(listJson.items)) {
+                allErrorCodes = listJson.items;
+                renderCards();
+            } else if (box) {
+                box.innerHTML += `<div class="text-amber-700 dark:text-amber-300 pt-1">Đã import thành công nhưng chưa tự làm mới danh sách — vui lòng tải lại trang (F5).</div>`;
+            }
+        }
+        if (typeof showToast === 'function') showToast(json.message || 'Đã import Excel!');
+    } catch (err) {
+        if (box) {
+            box.className = 'rounded-xl border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-200';
+            box.innerHTML = `<div class="font-bold">❌ Lỗi kết nối máy chủ khi tải file lên.</div>`;
+        }
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
+    }
+}
+
+async function submitErrorCodeForm(e) {
+    e.preventDefault();
+    if (!CAN_MANAGE) return;
+
+    const btn = document.getElementById('btnSubmitErrorForm');
+    const editId = document.getElementById('frmId').value.trim();
+    const url = editId ? `/inventory/ma-loi/api/update/${editId}` : '/inventory/ma-loi/api/save';
+
+    const splitLines = txt => String(txt || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+
+    const payload = {
+        brand_name: document.getElementById('frmBrand').value,
+        error_code: document.getElementById('frmCode').value.trim(),
+        severity: document.getElementById('frmSeverity').value,
+        category: document.getElementById('frmCategory').value,
+        models_applied: document.getElementById('frmModels').value.trim(),
+        title: document.getElementById('frmTitle').value.trim(),
+        symptoms: document.getElementById('frmSymptoms').value.trim(),
+        causes: splitLines(document.getElementById('frmCauses').value),
+        steps: splitLines(document.getElementById('frmSteps').value),
+        parts_needed: document.getElementById('frmParts').value.trim(),
+        zalo_template: document.getElementById('frmZalo').value.trim()
+    };
+
+    btn.disabled = true;
+    try {
+        const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (res.status === 401) return;
+        const json = await parseJsonSafe(res);
+        if (res.ok && json.success) {
+            if (editId && json.item) {
+                const idx = allErrorCodes.findIndex(x => String(x.id) === String(editId));
+                if (idx >= 0) allErrorCodes[idx] = json.item;
+            } else if (json.item) {
+                allErrorCodes.unshift(json.item);
+            }
+            closeErrorFormModal();
+            closeImportModal();
+            renderCards();
+            showToast(json.message || 'Đã lưu mã lỗi thành công!');
+        } else {
+            alert('❌ ' + (json.message || json.detail || 'Lưu mã lỗi thất bại!'));
+        }
+    } catch (err) {
+        alert('❌ Lỗi kết nối máy chủ: ' + err.message);
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+async function deleteErrorCode(id, codeLabel) {
+    if (!CAN_MANAGE) return;
+    if (!confirm(`Bạn có chắc chắn muốn xóa mã lỗi "${codeLabel}"?`)) return;
+
+    try {
+        const res = await fetch(`/inventory/ma-loi/api/delete/${id}`, { method: 'DELETE' });
+        if (res.status === 401) return;
+        const json = await parseJsonSafe(res);
+        if (res.ok && json.success) {
+            allErrorCodes = allErrorCodes.filter(x => String(x.id) !== String(id));
+            renderCards();
+            showToast(json.message || 'Đã xóa mã lỗi!');
+        } else {
+            alert('❌ ' + (json.message || json.detail || 'Xóa thất bại!'));
+        }
+    } catch (err) {
+        alert('❌ Lỗi kết nối máy chủ: ' + err.message);
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    const searchInput = document.getElementById('errSearchInput');
+    const clearBtn = document.getElementById('btnClearSearch');
+    const catSelect = document.getElementById('errCategoryFilter');
+    const sevSelect = document.getElementById('errSeverityFilter');
+
+    searchInput?.addEventListener('input', () => {
+        clearBtn?.classList.toggle('hidden', !searchInput.value.trim());
+        renderCards();
+    });
+    catSelect?.addEventListener('change', renderCards);
+    sevSelect?.addEventListener('change', renderCards);
+
+    document.querySelectorAll('.brand-pill').forEach(btn => {
+        btn.addEventListener('click', () => {
+            selectedBrand = (btn.dataset.brand || 'ALL').toUpperCase();
+            document.querySelectorAll('.brand-pill').forEach(p => {
+                const isActive = (p.dataset.brand || '').toUpperCase() === selectedBrand;
+                p.className = isActive
+                    ? 'brand-pill px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wide shrink-0 transition cursor-pointer bg-sky-600 text-white shadow-sm'
+                    : 'brand-pill px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wide shrink-0 transition cursor-pointer bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700';
+            });
+            renderCards();
+        });
+    });
+
+    document.getElementById('errorCardsGrid')?.addEventListener('click', e => {
+        const btn = e.target.closest('button[data-action][data-id]');
+        if (!btn) return;
+        const id = btn.dataset.id;
+        const item = allErrorCodes.find(x => String(x.id) === String(id));
+        if (!item) return;
+
+        if (btn.dataset.action === 'copy-code') {
+            copyText(item.error_code, `Đã copy mã lỗi ${item.error_code}`);
+        } else if (btn.dataset.action === 'copy-zalo') {
+            copyZaloForItem(id);
+        } else if (btn.dataset.action === 'detail') {
+            openDetailModal(id);
+        } else if (btn.dataset.action === 'edit') {
+            openErrorFormModal(id);
+        } else if (btn.dataset.action === 'delete') {
+            deleteErrorCode(id, item.error_code);
+        }
+    });
+
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+            closeDetailModal();
+            closeErrorFormModal();
+            closeImportModal();
+        }
+    });
+
+    clearBtn?.classList.toggle('hidden', !(searchInput?.value || '').trim());
+    renderCards();
+});
+</script>
+
+{% endblock %}

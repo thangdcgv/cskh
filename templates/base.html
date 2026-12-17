@@ -517,13 +517,13 @@ html:is(.light-theme, .warm-theme) .card:hover {
   transition: all 0.2s ease;
 }
 
-html:is(.light-theme, .warm-theme) :where(input, select, textarea) {
+html:is(.light-theme, .warm-theme) :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
   background-color: var(--card-surface);
   border-color: var(--border-color);
   color: var(--text-main);
 }
 
-:where(input:focus, select:focus, textarea:focus) {
+:where(input:not([type="checkbox"]):not([type="radio"]):focus, select:focus, textarea:focus) {
   border-color: var(--primary-light);
   box-shadow: 0 0 0 3px var(--primary-glow);
   background-color: rgba(10, 15, 29, 0.9);
@@ -729,7 +729,8 @@ html:is(.light-theme, .warm-theme) .bg-rose-950 {
   border-color: #fda4af !important;
 }
 html:is(.light-theme, .warm-theme) .text-rose-100 { color: #9f1239 !important; }
-
+html.warm-theme .bg-white { background-color: var(--card-surface) !important; }
+html.warm-theme .bg-slate-50 { background-color: var(--subtle-surface) !important; }
 /* =========================================
    RESPONSIVE (ĐÃ TỐI ƯU FULL WIDTH)
 ========================================= */
@@ -833,12 +834,11 @@ html:is(.light-theme, .warm-theme) .text-rose-100 { color: #9f1239 !important; }
 </main>
 
 <!-- Thanh điều hướng dưới -->
-<!-- Thanh điều hướng dưới -->
 <nav class="bottom-nav">
   {% set _u = current_user if (current_user is defined and current_user) else (user if (user is defined and user) else none) %}
   {% set _raw_dept = (_nav_dept if (_nav_dept is defined and _nav_dept) else (_u.department if (_u and _u.department) else '')) %}
   {% set _dept = (_raw_dept | string | trim | upper) %}
-  {% set current_path = request.url.path if (request is defined and request and request.url) else '' %}
+  {% set current_path = request.url.path if (request is defined and request and request.url is defined and request.url) else '' %}
 
   <!-- Lễ Tân / Quy Trình -->
   <a href="/?view=reception" class="nav-item {% if current_path == '/' or '/reception' in current_path %}active{% endif %}">
@@ -852,8 +852,7 @@ html:is(.light-theme, .warm-theme) .text-rose-100 { color: #9f1239 !important; }
   </a>
 
   <!-- Quản Lý Key -->
-  {% set _can_manage_key = _u and (can_access('quan_ly_key', _u) or _dept in ['KTLD', 'KTDM']) %}
-  {% if _can_manage_key %}
+  {% set _can_manage_key = _u and can_access('quan_ly_key', _u) %}  {% if _can_manage_key %}
   <a href="https://trungtamquantri.onrender.com/admin/quan-ly-key" class="nav-item {% if '/admin/quan-ly-key' in current_path %}active{% endif %}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <circle cx="7.5" cy="15.5" r="5.5"></circle>
@@ -869,15 +868,24 @@ html:is(.light-theme, .warm-theme) .text-rose-100 { color: #9f1239 !important; }
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path>
     </svg>
-    <span>Thư viện máy in</span>
+    <span>Thư viện</span>
   </a>
-
+  <!-- Tra Cứu Mã Lỗi Máy In (Nội bộ) -->
+  {% if _u and can_access('inventory_error_codes', _u) %}
+<a href="/inventory/ma-loi" class="nav-item {% if current_path.startswith('/inventory/ma-loi') %}active{% endif %}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"></path>
+          <path d="M12 9v4"></path>
+          <path d="M12 17h.01"></path>
+      </svg>
+      <span>Mã lỗi</span>
+  </a>
+  {% endif %}
   <!-- Nhập hàng (Phân quyền động qua RBAC) -->
-  {% set _can_manage_inv = _u and (can_access('inventory_admin', _u) or _dept in ['GN', 'KTDM', 'KTLD']) %}
+  {% set _can_manage_inv = _u and (can_access('inventory_admin', _u)) %}
   {% set _can_scan_inv = _u and can_access('inventory_scan', _u) %}
   {% if _can_manage_inv or _can_scan_inv %}
-  <a href="{{ '/inventory/manage' if _can_manage_inv else '/inventory/scan' }}" class="nav-item {% if '/inventory' in current_path %}active{% endif %}">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <a href="{{ '/inventory/manage' if _can_manage_inv else '/inventory/scan' }}" class="nav-item {% if '/inventory' in current_path and not current_path.startswith('/inventory/ma-loi') %}active{% endif %}">    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M3 7V5a2 2 0 0 1 2-2h2"></path>
       <path d="M17 3h2a2 2 0 0 1 2 2v2"></path>
       <path d="M21 17v2a2 2 0 0 1-2 2h-2"></path>
@@ -891,7 +899,7 @@ html:is(.light-theme, .warm-theme) .text-rose-100 { color: #9f1239 !important; }
   {% endif %}
 
   <!-- Cài đặt (Theo ma trận page_permissions) -->
-  {% if _u and can_access('settings', _u) %}
+  {% if _u and can_access('system_settings', _u) %}
   <a href="/settings" class="nav-item {% if '/settings' in current_path or '/setting' in current_path %}active{% endif %}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <circle cx="12" cy="12" r="3"></circle>
@@ -941,7 +949,7 @@ html:is(.light-theme, .warm-theme) .text-rose-100 { color: #9f1239 !important; }
   window.toggleCenterHubTheme = function () {
     var current = 'dark';
     try {
-      current = localStorage.getItem('centerhub_theme') || 'dark';
+      current = localStorage.getItem('centerhub_theme') || 'light';
     } catch (e) {}
     var nextIdx = (THEME_MODES.indexOf(current) + 1) % THEME_MODES.length;
     var nextTheme = THEME_MODES[nextIdx];
@@ -953,7 +961,7 @@ html:is(.light-theme, .warm-theme) .text-rose-100 { color: #9f1239 !important; }
 
   var initialTheme = 'dark';
   try {
-    initialTheme = localStorage.getItem('centerhub_theme') || 'dark';
+    initialTheme = localStorage.getItem('centerhub_theme') || 'light';
   } catch (e) {}
   syncThemeUI(initialTheme);
 })();

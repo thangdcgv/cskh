@@ -32,6 +32,7 @@ from routers import (
     webhook,
     inventory_admin,
     refurbished_machines,
+    printer_errors,
 )
 
 try:
@@ -180,6 +181,7 @@ app.include_router(inventory.api_router)
 app.include_router(inventory_admin.router)
 app.include_router(inventory_admin.page_router)
 app.include_router(refurbished_machines.router)
+app.include_router(printer_errors.router)
 
 if permissions_router and hasattr(permissions_router, "router"):
     app.include_router(permissions_router.router)

@@ -133,27 +133,40 @@ def _to_ascii_sms(text: str) -> str:
     return "".join(c for c in nfkd if not unicodedata.combining(c))
 
 
+_SMS_FALLBACK = {
+    "sms_hotline": "0938580406",
+    "tracking_domain": "cskh-nu.vercel.app",
+    "company_name": "May in Dai Thanh",
+}
+
+
 def _get_sms_settings() -> dict:
     now = time.time()
-    if now < _settings_cache["expires_at"]:
+    if _settings_cache["data"] and now < _settings_cache["expires_at"]:
         return _settings_cache["data"]
+
     try:
         res = (
             supabase_admin.table("system_settings")
             .select("key, value")
-            .in_("key", ["sms_hotline", "tracking_domain", "company_name"])
+            .in_("key", list(_SMS_FALLBACK.keys()))
             .execute()
         )
-        data = {item["key"]: item["value"] for item in (res.data or [])}
+        data = {item["key"]: (item["value"] or "").strip() for item in (res.data or [])}
+        missing = [k for k in _SMS_FALLBACK if not data.get(k)]
+        if missing:
+            logger.error(f"system_settings thiếu hoặc rỗng: {missing} - dùng giá trị mặc định")
+        for key, value in _SMS_FALLBACK.items():
+            data.setdefault(key, value)
     except Exception as e:
-        logger.warning(f"Không đọc được cấu hình SMS: {e}")
-        data = {}
-    data.setdefault("sms_hotline", "0938580406")
-    data.setdefault("tracking_domain", "cskh-nu.vercel.app")
-    data.setdefault("company_name", "May in Dai Thanh")
+        logger.error(f"Không đọc được cấu hình SMS: {e} - dùng mặc định, KHÔNG cache")
+        return dict(_SMS_FALLBACK)
+
+    logger.info(f"SMS config: hotline={data['sms_hotline']}")
     _settings_cache["data"] = data
     _settings_cache["expires_at"] = now + 60
     return data
+
 
 
 def generate_sms_info(phone, customer_name, code, note, msg_type) -> Optional[dict]:
@@ -191,6 +204,25 @@ def generate_sms_info(phone, customer_name, code, note, msg_type) -> Optional[di
         "text": sms_text,
         "sms_link": f"sms:{phone_clean}?body={encoded_text}",
         "sms_link_ios": f"sms:{phone_clean}&body={encoded_text}",
+    }
+
+@router.get("/share-link")
+async def get_share_link(
+    phone: str,
+    code: str = "",
+    customer_name: str = "",
+    msg_type: str = "receive",
+    _: dict = Depends(get_current_user),
+):
+    """Server sinh text + link SMS/Zalo; client chỉ copy và mở link."""
+    info = await asyncio.to_thread(
+        generate_sms_info, phone, customer_name, code, "", msg_type
+    )
+    if not info:
+        raise HTTPException(status_code=400, detail="Số điện thoại không hợp lệ")
+    return {
+        **info,
+        "zalo_link": f"https://zalo.me/{info['phone']}",
     }
 
 
@@ -309,7 +341,6 @@ async def reception_page(request: Request, user: dict = Depends(get_current_user
 
         dept_ascii = _to_ascii_sms(str(user.get("department") or "")).strip().upper()
         role = str(user.get("role") or "").strip().lower()
-        # Xét phòng ban / vai trò trước (miễn phí), chỉ hỏi quyền khi cần
         cc_by_profile = (
             dept_ascii == "KTLD"
             or "LAP DAT" in dept_ascii
@@ -349,6 +380,7 @@ async def reception_page(request: Request, user: dict = Depends(get_current_user
     return templates.TemplateResponse(
         request=request,
         name="reception.html",
+        headers={"Cache-Control": "no-store"},
         context={
             "current_user": user,
             "user_perms": user_perms,
@@ -362,7 +394,6 @@ async def reception_page(request: Request, user: dict = Depends(get_current_user
             ),
         },
     )
-
 
 
 # ==================== 1. TIẾP NHẬN MÁY ====================
@@ -2080,6 +2111,15 @@ async def create_installation_cham_cong(
     }
 
 # ==================== 4. CHI TIẾT PHIẾU (ROUTE ĐỘNG ĐẶT SAU CÙNG) ====================
+@router.get("/sms-config")
+async def get_sms_config(_: dict = Depends(get_current_user)):
+    """Cấu hình SMS hiện hành, đọc qua cache 60s nhưng đã được invalidate khi admin lưu."""
+    cfg = await asyncio.to_thread(_get_sms_settings)
+    return {
+        "sms_hotline": cfg["sms_hotline"],
+        "tracking_domain": cfg["tracking_domain"],
+    }
+
 @router.get("/{record_id}")
 async def get_reception_record(record_id: str, user: dict = Depends(get_current_user)):
     try:

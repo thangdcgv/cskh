@@ -1,4 +1,5 @@
 import asyncio
+import sys
 from datetime import datetime, timezone
 from typing import List, Optional
 
@@ -134,15 +135,21 @@ async def require_settings_permission(current_user: dict = Depends(get_current_u
     return current_user
 
 def _invalidate_webhook_caches() -> None:
-    """Làm mới cache RAM tại router webhook ngay sau khi admin cập nhật cấu hình."""
-    try:
-        import routers.webhook as wh
+    """Làm mới cache RAM của MỌI router đang giữ cấu hình."""
+    wh = sys.modules.get("routers.webhook")
+    if wh is not None:
         wh._settings_cache = None
         wh._settings_updated = 0
         wh._status_map_cache = None
         wh._status_map_updated = 0
-    except Exception:
-        pass
+
+    rec = sys.modules.get("routers.reception")
+    if rec is not None:
+        cache = getattr(rec, "_settings_cache", None)
+        if isinstance(cache, dict):
+            cache["data"] = {}
+            cache["expires_at"] = 0
+
 
 # Giữ alias để tương thích nếu có router khác import require_admin
 require_admin = require_settings_permission
@@ -152,13 +159,27 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+SECRET_KEYWORDS = ("token", "secret", "password", "webhook_create_url")
+MASK_MARKERS = ("•", "***")
+
+
+def is_secret_key(key: str) -> bool:
+    """Key nào chứa token/secret/password thì phải che."""
+    return any(word in key.lower() for word in SECRET_KEYWORDS)
+
+
 def mask_secret(val: str) -> str:
-    """Che giấu chuỗi Token/Secret khi trả qua endpoint chung."""
     if not val:
         return ""
-    if len(val) < 8:
-        return "********"
-    return f"{val[:3]}***{val[-4:]}"
+    if len(val) <= 8:
+        return "•" * 8
+    return "•" * 6 + val[-4:]
+
+
+def _is_masked(val: str) -> bool:
+    """True nếu form đang gửi lại chính chuỗi đã bị che."""
+    return bool(val) and any(marker in val for marker in MASK_MARKERS)
+
 
 
 # =========================================================
@@ -222,20 +243,27 @@ async def get_system_configs(_: dict = Depends(get_current_user)):
 
 @router.get("/config/detail")
 async def get_system_configs_detail(current_user: dict = Depends(require_settings_permission)):
-    """
-    Lấy danh sách chi tiết các cấu hình (Bao gồm giá trị gốc, description, updated_at).
-    Dùng cho Settings UI để hiển thị và chỉnh sửa Form.
-    """
     try:
         res = await asyncio.to_thread(
             lambda: supabase.table("system_settings").select("*").order("key").execute()
         )
-        return res.data or []
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Lỗi tải danh sách chi tiết cấu hình: {str(e)}"
         )
+
+    rows = []
+    for item in (res.data or []):
+        row = dict(item)
+        raw = row.get("value") or ""
+        if is_secret_key(row["key"]):
+            row["has_value"] = bool(raw)
+            row["value"] = mask_secret(raw)
+            row["is_secret"] = True
+        rows.append(row)
+    return rows
+
 
 
 @router.post("/config/init-defaults")
@@ -289,6 +317,11 @@ async def update_single_system_config(
     """Thêm mới hoặc cập nhật 1 khóa cấu hình đơn lẻ (Upsert)"""
     try:
         user_id = str(current_user.get("id") or current_user.get("auth_id") or "")
+        if is_secret_key(setting.key) and _is_masked(setting.value):
+            return {
+                "status": "skipped",
+                "message": f"`{setting.key}` đang là giá trị che, giữ nguyên trong DB",
+            }
         data = {
             "key": setting.key,
             "value": setting.value,
@@ -333,6 +366,8 @@ async def update_bulk_system_configs(
 
         records = []
         for item in payload.settings:
+            if is_secret_key(item.key) and _is_masked(item.value):
+                continue  # form gửi lại giá trị đã che -> giữ nguyên DB
             record = {
                 "key": item.key,
                 "value": item.value,

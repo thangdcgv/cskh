@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
 
 from concurrent.futures import ThreadPoolExecutor
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status, File, Form, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, Request, status, File, Form, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -35,6 +35,10 @@ ALLOWED_STATUSES = {"received", "processing", "fixed", "returned", "cancelled"}
 router = APIRouter(prefix="/api/reception", tags=["Reception"])
 
 _settings_cache = {"data": {}, "expires_at": 0}
+
+# Pool dùng chung cho các truy vấn con chạy song song (không tạo pool mới mỗi request).
+# Chỉ submit tác vụ "lá" (không tự submit tiếp vào pool này) để tránh deadlock.
+_db_pool = ThreadPoolExecutor(max_workers=32, thread_name_prefix="reception-db")
 
 
 # ==================== SCHEMAS ====================
@@ -237,12 +241,24 @@ def _get_actor_name(user: Optional[dict]) -> str:
     ).strip()
 
 
-def _safe_table_update(client, table_name: str, payload: dict, match_col: str, match_val: Any):
-    """Cập nhật bảng và tự bỏ qua cột audit nếu DB chưa chạy ALTER TABLE."""
+# Cột chưa tồn tại trong DB: nhớ 10 phút để không tốn 1 request lỗi ở mỗi lần ghi
+_missing_cols: Dict[str, Dict[str, float]] = {}
+_MISSING_COL_TTL = 600
+
+
+def _safe_table_write(table_name: str, payload: dict, run):
     data = dict(payload)
+    known = _missing_cols.setdefault(table_name, {})
+    now = time.time()
+    for col, expires_at in list(known.items()):
+        if now < expires_at:
+            data.pop(col, None)
+        else:
+            known.pop(col, None)
+
     for _ in range(8):
         try:
-            return client.table(table_name).update(data).eq(match_col, match_val).execute()
+            return run(data)
         except Exception as exc:
             msg = str(exc)
             m = re.search(r"['\"]([a-zA-Z0-9_]+)['\"] column", msg) or re.search(
@@ -252,29 +268,30 @@ def _safe_table_update(client, table_name: str, payload: dict, match_col: str, m
                 bad_col = m.group(1)
                 logger.warning(f"Bỏ qua cột chưa tồn tại {table_name}.{bad_col}")
                 data.pop(bad_col, None)
+                # Chỉ ghi nhớ khi chắc chắn là lỗi thiếu cột (không phải lỗi ràng buộc dữ liệu)
+                if "schema cache" in msg or "does not exist" in msg:
+                    known[bad_col] = time.time() + _MISSING_COL_TTL
                 continue
             raise
-    return client.table(table_name).update(data).eq(match_col, match_val).execute()
+    return run(data)
+
+
+def _safe_table_update(client, table_name: str, payload: dict, match_col: str, match_val: Any):
+    """Cập nhật bảng và tự bỏ qua cột audit nếu DB chưa chạy ALTER TABLE."""
+    return _safe_table_write(
+        table_name,
+        payload,
+        lambda data: client.table(table_name).update(data).eq(match_col, match_val).execute(),
+    )
 
 
 def _safe_table_insert(client, table_name: str, payload: dict):
     """Insert bảng và tự bỏ qua cột audit nếu DB chưa chạy ALTER TABLE."""
-    data = dict(payload)
-    for _ in range(8):
-        try:
-            return client.table(table_name).insert(data).execute()
-        except Exception as exc:
-            msg = str(exc)
-            m = re.search(r"['\"]([a-zA-Z0-9_]+)['\"] column", msg) or re.search(
-                r'column "([a-zA-Z0-9_]+)"', msg
-            )
-            if m and m.group(1) in data:
-                bad_col = m.group(1)
-                logger.warning(f"Bỏ qua cột chưa tồn tại {table_name}.{bad_col}")
-                data.pop(bad_col, None)
-                continue
-            raise
-    return client.table(table_name).insert(data).execute()
+    return _safe_table_write(
+        table_name,
+        payload,
+        lambda data: client.table(table_name).insert(data).execute(),
+    )
 
 # ==================== TRANG GIAO DIỆN ====================
 @router.get("/page", response_class=HTMLResponse)
@@ -286,32 +303,47 @@ async def reception_page(request: Request, user: dict = Depends(get_current_user
             status_code=status.HTTP_403_FORBIDDEN,
         )
 
-    def _resolve_page_perms() -> dict:
-        can_delete = bool(can_access("reception_delete", user))
-        can_w_create = bool(can_access("installation_warranty_create", user))
-        can_w_edit = bool(can_access("installation_warranty_edit", user))
-        can_w_delete = bool(can_access("installation_warranty_delete", user))
+    async def _resolve_page_perms() -> dict:
+        def _check(key: str):
+            return asyncio.to_thread(can_access, key, user)
+
         dept_ascii = _to_ascii_sms(str(user.get("department") or "")).strip().upper()
         role = str(user.get("role") or "").strip().lower()
-        can_cc = bool(
-            can_access("installation_cham_cong", user)
-            or can_access("danh_sach_cham_cong", user)
-            or dept_ascii == "KTLD"
+        # Xét phòng ban / vai trò trước (miễn phí), chỉ hỏi quyền khi cần
+        cc_by_profile = (
+            dept_ascii == "KTLD"
             or "LAP DAT" in dept_ascii
             or role in ("admin", "super admin", "system admin")
         )
+
+        async def _check_cc() -> bool:
+            if cc_by_profile:
+                return True
+            return bool(
+                await _check("installation_cham_cong")
+                or await _check("danh_sach_cham_cong")
+            )
+
+        can_delete, can_w_create, can_w_edit, can_w_delete, can_cc = await asyncio.gather(
+            _check("reception_delete"),
+            _check("installation_warranty_create"),
+            _check("installation_warranty_edit"),
+            _check("installation_warranty_delete"),
+            _check_cc(),
+        )
         return {
-            "can_delete": can_delete,
+            "can_delete": bool(can_delete),
             "can_install_warranty": bool(can_w_create or can_w_edit or can_w_delete),
-            "can_install_warranty_create": can_w_create,
-            "can_install_warranty_edit": can_w_edit,
-            "can_install_warranty_delete": can_w_delete,
+            "can_install_warranty_create": bool(can_w_create),
+            "can_install_warranty_edit": bool(can_w_edit),
+            "can_install_warranty_delete": bool(can_w_delete),
             "can_install_cham_cong": can_cc,
         }
 
-    user_perms, cham_cong_cfg = await asyncio.gather(
-        asyncio.to_thread(_resolve_page_perms),
+    user_perms, cham_cong_cfg, sms_cfg = await asyncio.gather(
+        _resolve_page_perms(),
         asyncio.to_thread(_get_cham_cong_config),
+        asyncio.to_thread(_get_sms_settings),
     )
 
     return templates.TemplateResponse(
@@ -321,6 +353,8 @@ async def reception_page(request: Request, user: dict = Depends(get_current_user
             "current_user": user,
             "user_perms": user_perms,
             "cham_cong_config": cham_cong_cfg,
+            "sms_hotline": sms_cfg.get("sms_hotline", ""),
+            "tracking_domain": sms_cfg.get("tracking_domain", ""),
             "session": request.session,
             "supabase_url": getattr(settings, "SUPABASE_URL", ""),
             "supabase_anon_key": getattr(
@@ -335,6 +369,7 @@ async def reception_page(request: Request, user: dict = Depends(get_current_user
 @router.post("/receive")
 async def create_reception_record(
     data: ReceiveItemRequest,
+    background_tasks: BackgroundTasks,
     user: dict = Depends(get_current_user),
 ):
     phone_clean = normalize_phone(data.phone)
@@ -391,9 +426,11 @@ async def create_reception_record(
     if not record:
         raise HTTPException(status_code=500, detail="Không thể tạo mã phiếu, vui lòng thử lại")
 
-    await safe_broadcast({"type": "reception_new", "record": record})
+    background_tasks.add_task(safe_broadcast, {"type": "reception_new", "record": record})
     sms_note = data.received_note or data.note
-    sms_info = generate_sms_info(phone_clean, data.customer_name, final_code, sms_note, "receive")
+    sms_info = await asyncio.to_thread(
+        generate_sms_info, phone_clean, data.customer_name, final_code, sms_note, "receive"
+    )
     return {"success": True, "message": "Đã tạo phiếu tiếp nhận!", "data": record, "sms_info": sms_info}
 
 
@@ -521,25 +558,18 @@ def _fetch_order_warranty_records(order: dict) -> List[dict]:
         if s.strip()
     ]
 
+    queries = []
     if first_id:
-        res_id = (
-            supabase_admin.table("warranty_records")
-            .select("*")
-            .eq("id", first_id)
-            .limit(1)
-            .execute()
+        queries.append(
+            supabase_admin.table("warranty_records").select("*").eq("id", first_id).limit(1)
         )
-        for row in (res_id.data or []):
-            found_map[str(row["id"])] = row
-
     if serials:
-        res_sn = (
-            supabase_admin.table("warranty_records")
-            .select("*")
-            .in_("serial_number", serials)
-            .execute()
+        queries.append(
+            supabase_admin.table("warranty_records").select("*").in_("serial_number", serials)
         )
-        for row in (res_sn.data or []):
+
+    for res in _db_pool.map(lambda query: query.execute(), queries):
+        for row in (res.data or []):
             found_map[str(row["id"])] = row
 
     rows = list(found_map.values())
@@ -562,8 +592,11 @@ def _extract_latest_editor_from_log(edit_log: str) -> str:
     return ""
 
 
+_syncing_ids: Dict[Any, float] = {}  # id đơn -> thời điểm bắt đầu đồng bộ
+
+
 def _sync_external_warranties_bg(sync_items: List[dict]) -> None:
-    """Đồng bộ ngầm liên kết warranty_record_id vào installation_orders sau khi đã trả response."""
+    """Đồng bộ liên kết warranty_record_id vào installation_orders sau khi đã gửi response."""
     for item in sync_items:
         try:
             _safe_table_update(
@@ -575,22 +608,78 @@ def _sync_external_warranties_bg(sync_items: List[dict]) -> None:
             )
         except Exception as sync_err:
             logger.warning(f"Không đồng bộ ngược warranty_record_id cho đơn {item.get('id')}: {sync_err}")
+        finally:
+            _syncing_ids.pop(item["id"], None)
+
+
+# Cache ngắn hạn cho danh sách KTLĐ (riêng từng instance)
+_INSTALL_CACHE_TTL = 15
+_install_cache: Dict[tuple, tuple] = {}
+_install_cache_gen = 0
+
+
+def _invalidate_installations() -> None:
+    global _install_cache_gen
+    _install_cache_gen += 1
+    _install_cache.clear()
+
+
+_rpc_retry_at = 0.0
+
+
+def _load_installation_rpc(q: str, date_from: str, date_to: str, limit: int) -> Optional[dict]:
+    """Lấy toàn bộ dữ liệu trong 1 round-trip (xem reception_rpc.sql). None nếu không dùng được."""
+    global _rpc_retry_at
+    if time.time() < _rpc_retry_at:
+        return None
+
+    def _day(value: str, clock: str) -> Optional[str]:
+        value = (value or "").strip()
+        return f"{value}T{clock}+07:00" if re.match(r"^\d{4}-\d{2}-\d{2}$", value) else None
+
+    try:
+        res = supabase_admin.rpc(
+            "reception_installations",
+            {
+                "p_q": q.replace(",", " ").replace("(", " ").replace(")", " ") if q else None,
+                "p_from": _day(date_from, "00:00:00"),
+                "p_to": _day(date_to, "23:59:59"),
+                "p_limit": limit,
+            },
+        ).execute()
+        raw = res.data
+        if isinstance(raw, list):
+            return raw[0] if raw else None
+        return raw if isinstance(raw, dict) else None
+    except Exception as e:
+        # Chưa tạo hàm hoặc hàm lỗi: dùng cách cũ, 10 phút sau thử lại
+        logger.warning(f"Không gọi được reception_installations, dùng truy vấn thường: {e}")
+        _rpc_retry_at = time.time() + 600
+        return None
 
 
 @router.get("/installations")
 async def list_installation_orders(
+    background_tasks: BackgroundTasks,
     query_str: str = "",
     staff_name: str = "",
     staff_role: str = "all",
     date_from: str = "",
     date_to: str = "",
     limit: int = Query(80, ge=1, le=200),
+    refresh: bool = Query(False),
     current_user: dict = Depends(get_current_user),
 ):
     q = (query_str or "").strip()
 
-    def _run():
-        req = supabase.table("installation_orders").select("*").order("created_at", desc=True).limit(limit)
+    cache_key = (q, staff_name.strip().lower(), staff_role.strip().lower(), date_from.strip(), date_to.strip(), limit)
+    cached = _install_cache.get(cache_key)
+    if not refresh and cached and time.time() < cached[0]:
+        return {"success": True, "data": cached[1]}
+    generation = _install_cache_gen
+
+    def _fetch_separately():
+        req = supabase_admin.table("installation_orders").select("*").order("created_at", desc=True).limit(limit)
         if date_from and re.match(r"^\d{4}-\d{2}-\d{2}$", date_from.strip()):
             req = req.gte("created_at", f"{date_from.strip()}T00:00:00+07:00")
         if date_to and re.match(r"^\d{4}-\d{2}-\d{2}$", date_to.strip()):
@@ -603,7 +692,7 @@ async def list_installation_orders(
             )
         orders = req.execute().data or []
         if not orders:
-            return [], []
+            return [], [], [], [], []
 
         w_select_cols = (
             "id, policy_id, customer_name, phone_number, purchase_date, "
@@ -683,16 +772,25 @@ async def list_installation_orders(
                 return []
 
         # Chạy song song 4 truy vấn phụ thay vì đợi nối tiếp nhau
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            fut_ids = pool.submit(_fetch_w_by_ids)
-            fut_sns = pool.submit(_fetch_w_by_sns)
-            fut_phones = pool.submit(_fetch_w_by_phones)
-            fut_cc = pool.submit(_fetch_cham_cong)
+        futures = [
+            _db_pool.submit(fn)
+            for fn in (_fetch_w_by_ids, _fetch_w_by_sns, _fetch_w_by_phones, _fetch_cham_cong)
+        ]
+        rows_by_id, rows_by_sn, rows_by_phone, cc_rows = [f.result() for f in futures]
+        return orders, rows_by_id, rows_by_sn, rows_by_phone, cc_rows
 
-            rows_by_id = fut_ids.result()
-            rows_by_sn = fut_sns.result()
-            rows_by_phone = fut_phones.result()
-            cc_rows = fut_cc.result()
+    def _run():
+        data = _load_installation_rpc(q, date_from, date_to, limit)
+        if data is None:
+            orders, rows_by_id, rows_by_sn, rows_by_phone, cc_rows = _fetch_separately()
+        else:
+            orders = data.get("orders") or []
+            rows_by_id = data.get("by_id") or []
+            rows_by_sn = data.get("by_sn") or []
+            rows_by_phone = data.get("by_phone") or []
+            cc_rows = data.get("cham_cong") or []
+        if not orders:
+            return [], []
 
         w_by_id: Dict[str, dict] = {}
         w_by_sn: Dict[str, dict] = {}
@@ -818,8 +916,20 @@ async def list_installation_orders(
         return orders, pending_syncs
 
     orders_data, pending_syncs = await asyncio.to_thread(_run)
+
+    # Không lưu nếu trong lúc đang đọc đã có thao tác ghi
+    if generation == _install_cache_gen:
+        if len(_install_cache) >= 50:
+            _install_cache.clear()
+        _install_cache[cache_key] = (time.time() + _INSTALL_CACHE_TTL, orders_data)
+
+    # Bỏ các đơn đang được đồng bộ dở để nhiều lượt tải không ghi trùng
+    now = time.time()
+    pending_syncs = [p for p in pending_syncs if now - _syncing_ids.get(p["id"], 0) > 60]
     if pending_syncs:
-        asyncio.create_task(asyncio.to_thread(_sync_external_warranties_bg, pending_syncs))
+        _syncing_ids.update({p["id"]: now for p in pending_syncs})
+        # Chạy sau khi gửi response nhưng vẫn nằm trong vòng đời request (không bị bỏ rơi)
+        background_tasks.add_task(_sync_external_warranties_bg, pending_syncs)
 
     return {"success": True, "data": orders_data}
 
@@ -933,9 +1043,12 @@ async def update_installation_order(
         "updated_at": now_utc,
     }
 
-    res = await asyncio.to_thread(
-        lambda: _safe_table_update(supabase, "installation_orders", update_data, "id", install_id)
-    )
+    try:
+        res = await asyncio.to_thread(
+            lambda: _safe_table_update(supabase, "installation_orders", update_data, "id", install_id)
+        )
+    finally:
+        _invalidate_installations()
     if not res.data:
         raise HTTPException(status_code=404, detail="Không tìm thấy đơn lắp đặt")
     return {"success": True, "data": res.data[0]}
@@ -1022,32 +1135,21 @@ async def create_installation_warranties(
 
     staff_display = _get_actor_name(user) or "Kỹ thuật"
 
-    def _get_active_policies_map() -> Dict[str, dict]:
-        now = time.time()
-        cached = _warranty_options_cache.get("data")
-        if cached and now < _warranty_options_cache.get("expires_at", 0) and cached.get("policies"):
-            return {str(p["id"]): p for p in cached["policies"] if p.get("id")}
-        pol_res = (
-            supabase_admin.table("warranty_policy")
-            .select("*")
-            .eq("is_active", True)
-            .execute()
-        )
-        return {str(p["id"]): p for p in (pol_res.data or []) if p.get("id")}
-
     def _execute():
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            f_order = pool.submit(
-                lambda: supabase_admin.table("installation_orders").select("*").eq("id", order_id).limit(1).execute().data
-            )
-            f_exist = pool.submit(
-                lambda: supabase_admin.table("warranty_records").select("*").in_("serial_number", input_sns).execute().data
-            )
-            f_pol = pool.submit(_get_active_policies_map)
+        f_order = _db_pool.submit(
+            lambda: supabase_admin.table("installation_orders").select("*").eq("id", order_id).limit(1).execute().data
+        )
+        f_exist = _db_pool.submit(
+            lambda: supabase_admin.table("warranty_records").select("*").in_("serial_number", input_sns).execute().data
+        )
+        # Luôn đọc gói BH mới nhất (không dùng cache) vì thời hạn BH được ghi cố định vào phiếu
+        f_pol = _db_pool.submit(
+            lambda: supabase_admin.table("warranty_policy").select("*").eq("is_active", True).execute().data
+        )
 
-            order_rows = f_order.result() or []
-            exist_rows = f_exist.result() or []
-            policy_map = f_pol.result()
+        order_rows = f_order.result() or []
+        exist_rows = f_exist.result() or []
+        policy_rows = f_pol.result() or []
 
         if not order_rows:
             return {"error": (404, "Không tìm thấy đơn lắp đặt!")}
@@ -1074,13 +1176,7 @@ async def create_installation_warranties(
                 "message": f"Serial đã được tạo phiếu BH trước đó bởi {creator_name}!",
             }
 
-        pol_res = (
-            supabase_admin.table("warranty_policy")
-            .select("*")
-            .eq("is_active", True)
-            .execute()
-        )
-        policy_map = {str(p["id"]): p for p in (pol_res.data or []) if p.get("id")}
+        policy_map = {str(p["id"]): p for p in policy_rows if p.get("id")}
 
         now_dt = datetime.now()
         now_utc_iso = datetime.now(timezone.utc).isoformat()
@@ -1185,7 +1281,10 @@ async def create_installation_warranties(
 
         return {"created": created_rows, "created_by": staff_display}
 
-    result = await asyncio.to_thread(_execute)
+    try:
+        result = await asyncio.to_thread(_execute)
+    finally:
+        _invalidate_installations()
     if "error" in result:
         code, msg = result["error"]
         return JSONResponse(status_code=code, content={"status": "error", "message": msg})
@@ -1272,16 +1371,20 @@ async def update_installation_warranties(
             return {"error": (404, "Không tìm thấy đơn lắp đặt!")}
         order = order_res.data[0]
 
-        existing_records = _fetch_order_warranty_records(order)
-        existing_by_id = {str(r["id"]): r for r in existing_records}
-        owned_ids = set(existing_by_id.keys())
-
-        exist_sn_res = (
-            supabase_admin.table("warranty_records")
+        f_exist_sn = _db_pool.submit(
+            lambda: supabase_admin.table("warranty_records")
             .select("id, serial_number")
             .in_("serial_number", input_sns)
             .execute()
         )
+        f_pol = _db_pool.submit(
+            lambda: supabase_admin.table("warranty_policy").select("*").execute()
+        )
+        existing_records = _fetch_order_warranty_records(order)
+        existing_by_id = {str(r["id"]): r for r in existing_records}
+        owned_ids = set(existing_by_id.keys())
+        exist_sn_res = f_exist_sn.result()
+
         conflict_sns = [
             r["serial_number"]
             for r in (exist_sn_res.data or [])
@@ -1295,11 +1398,7 @@ async def update_installation_warranties(
                 )
             }
 
-        pol_res = (
-            supabase_admin.table("warranty_policy")
-            .select("*")
-            .execute()
-        )
+        pol_res = f_pol.result()
         policy_map = {str(p["id"]): p for p in (pol_res.data or []) if p.get("id")}
 
         now_dt = datetime.now()
@@ -1455,7 +1554,10 @@ async def update_installation_warranties(
             "edit_log": all_logs,
         }
 
-    result = await asyncio.to_thread(_execute)
+    try:
+        result = await asyncio.to_thread(_execute)
+    finally:
+        _invalidate_installations()
     if "error" in result:
         code, msg = result["error"]
         return JSONResponse(status_code=code, content={"status": "error", "message": msg})
@@ -1533,7 +1635,10 @@ async def delete_installation_warranty_record(
         )
         return {"deleted_sn": target.get("serial_number"), "remaining": remaining}
 
-    result = await asyncio.to_thread(_delete_warranty)
+    try:
+        result = await asyncio.to_thread(_delete_warranty)
+    finally:
+        _invalidate_installations()
     if "error" in result:
         code, msg = result["error"]
         return JSONResponse(status_code=code, content={"status": "error", "message": msg})
@@ -1588,7 +1693,10 @@ async def delete_installation_order(order_id: str, user: dict = Depends(get_curr
         supabase_admin.table("installation_orders").delete().eq("id", order_id).execute()
         return {"code_label": code_label}
 
-    result = await asyncio.to_thread(_delete_tx)
+    try:
+        result = await asyncio.to_thread(_delete_tx)
+    finally:
+        _invalidate_installations()
     if "error" in result:
         code, msg = result["error"]
         raise HTTPException(status_code=code, detail=msg)
@@ -1718,16 +1826,24 @@ def _calc_cham_cong_cost(
     }
 
 
+# Cạnh dài tối đa của ảnh chứng từ lưu lên Storage (tăng lên nếu cần giữ độ phân giải cao hơn)
+MAX_IMAGE_SIDE = 2560
+
+
 def _upload_cham_cong_image(file_bytes: bytes, filename: str) -> Optional[str]:
     try:
         if Image is not None and ImageOps is not None:
             import io
             img = Image.open(io.BytesIO(file_bytes))
+            if img.mode not in ("RGB", "L"):
+                img = img.convert("RGB")
+            # Thu nhỏ trước khi xoay: với JPEG, Pillow giải mã thẳng ở cỡ nhỏ nên nhanh hơn nhiều
+            img.thumbnail((MAX_IMAGE_SIDE, MAX_IMAGE_SIDE))
             img = ImageOps.exif_transpose(img)
             if img.mode != "RGB":
                 img = img.convert("RGB")
             buf = io.BytesIO()
-            img.save(buf, format="JPEG", quality=85, optimize=True)
+            img.save(buf, format="JPEG", quality=85)
             file_bytes = buf.getvalue()
 
         time_prefix = datetime.now(VN_TZ).strftime("%Y%m%d_%H%M%S")
@@ -1773,11 +1889,11 @@ async def create_installation_cham_cong(
 
     def _can_cc() -> bool:
         return bool(
-            can_access("installation_cham_cong", user)
-            or can_access("danh_sach_cham_cong", user)
+            is_admin
             or dept_ascii == "KTLD"
             or "LAP DAT" in dept_ascii
-            or is_admin
+            or can_access("installation_cham_cong", user)
+            or can_access("danh_sach_cham_cong", user)
         )
     if not await asyncio.to_thread(_can_cc):
         return JSONResponse(
@@ -1837,15 +1953,14 @@ async def create_installation_cham_cong(
             file_items.append((raw_bytes, f.filename))
 
     def _process_tx():
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            f_order = pool.submit(
-                lambda: supabase_admin.table("installation_orders").select("*").eq("id", order_id).limit(1).execute().data
-            )
-            f_dup = pool.submit(
-                lambda: supabase_admin.table("cham_cong").select("id, ten, trang_thai").eq("so_hoa_don", final_hd).limit(1).execute().data
-            )
-            order_rows = f_order.result() or []
-            dup_rows = f_dup.result() or []
+        f_order = _db_pool.submit(
+            lambda: supabase_admin.table("installation_orders").select("*").eq("id", order_id).limit(1).execute().data
+        )
+        f_dup = _db_pool.submit(
+            lambda: supabase_admin.table("cham_cong").select("id, ten, trang_thai").eq("so_hoa_don", final_hd).limit(1).execute().data
+        )
+        order_rows = f_order.result() or []
+        dup_rows = f_dup.result() or []
 
         if not order_rows:
             return {"error": (404, "Không tìm thấy đơn lắp đặt!")}
@@ -1949,7 +2064,10 @@ async def create_installation_cham_cong(
 
         return {"record": ins_res.data[0]}
 
-    result = await asyncio.to_thread(_process_tx)
+    try:
+        result = await asyncio.to_thread(_process_tx)
+    finally:
+        _invalidate_installations()
     if "error" in result:
         code, msg = result["error"]
         return JSONResponse(status_code=code, content={"success": False, "message": msg})
@@ -1986,6 +2104,7 @@ async def get_reception_record(record_id: str, user: dict = Depends(get_current_
 async def update_reception_record(
     record_id: str,
     data: UpdateItemRequest,
+    background_tasks: BackgroundTasks,
     user: dict = Depends(get_current_user),
 ):
     try:
@@ -2035,7 +2154,7 @@ async def update_reception_record(
         raise HTTPException(status_code=404, detail="Không tìm thấy phiếu")
 
     updated_record = res.data[0]
-    await safe_broadcast({"type": "reception_updated", "record": updated_record})
+    background_tasks.add_task(safe_broadcast, {"type": "reception_updated", "record": updated_record})
     return {"success": True, "message": "Đã cập nhật thông tin phiếu!", "data": updated_record}
 
 
@@ -2044,6 +2163,7 @@ async def update_reception_record(
 @router.post("/return/{record_id}")
 async def return_item_to_customer(
     record_id: str,
+    background_tasks: BackgroundTasks,
     data: ReturnItemRequest = Body(default_factory=ReturnItemRequest),
     user: dict = Depends(get_current_user),
 ):
@@ -2112,8 +2232,9 @@ async def return_item_to_customer(
         raise HTTPException(status_code=404, detail="Không tìm thấy phiếu")
 
     updated = res.data[0]
-    await safe_broadcast({"type": "reception_returned", "record": updated})
-    sms_info = generate_sms_info(
+    background_tasks.add_task(safe_broadcast, {"type": "reception_returned", "record": updated})
+    sms_info = await asyncio.to_thread(
+        generate_sms_info,
         updated.get("phone"),
         updated.get("customer_name"),
         updated.get("code"),
@@ -2125,7 +2246,7 @@ async def return_item_to_customer(
 
 # ==================== 7. XÓA VĨNH VIỄN PHIẾU (Hard Delete) ====================
 @router.delete("/{ticket_id}")
-async def delete_reception_ticket(ticket_id: str, user: dict = Depends(get_current_user)):
+async def delete_reception_ticket(ticket_id: str, background_tasks: BackgroundTasks, user: dict = Depends(get_current_user)):
     try:
         UUID(ticket_id)
     except ValueError:
@@ -2150,7 +2271,7 @@ async def delete_reception_ticket(ticket_id: str, user: dict = Depends(get_curre
         raise HTTPException(status_code=404, detail="Không tìm thấy phiếu cần xóa")
 
     deleted_record = res.data[0]
-    await safe_broadcast({"type": "reception_deleted", "record": deleted_record})
+    background_tasks.add_task(safe_broadcast, {"type": "reception_deleted", "record": deleted_record})
     return {
         "success": True,
         "status": "success",
@@ -2161,7 +2282,7 @@ async def delete_reception_ticket(ticket_id: str, user: dict = Depends(get_curre
 
 # ==================== 8. XỬ LÝ VẤN ĐỀ SMS ĐÃ GỬI - LINK ĐÃ GỬI ====================
 @router.post("/{record_id}/sms-sent")
-async def mark_reception_sms_sent(record_id: str, user: dict = Depends(get_current_user)):
+async def mark_reception_sms_sent(record_id: str, background_tasks: BackgroundTasks, user: dict = Depends(get_current_user)):
     try:
         UUID(record_id)
     except ValueError:
@@ -2193,12 +2314,12 @@ async def mark_reception_sms_sent(record_id: str, user: dict = Depends(get_curre
         raise HTTPException(status_code=404, detail="Không tìm thấy phiếu")
 
     updated_record = res.data[0]
-    await safe_broadcast({"type": "reception_updated", "record": updated_record})
+    background_tasks.add_task(safe_broadcast, {"type": "reception_updated", "record": updated_record})
     return {"success": True, "data": updated_record}
 
 
 @router.post("/{record_id}/link-sent")
-async def mark_reception_link_sent(record_id: str, user: dict = Depends(get_current_user)):
+async def mark_reception_link_sent(record_id: str, background_tasks: BackgroundTasks, user: dict = Depends(get_current_user)):
     try:
         UUID(record_id)
     except ValueError:
@@ -2230,5 +2351,5 @@ async def mark_reception_link_sent(record_id: str, user: dict = Depends(get_curr
         raise HTTPException(status_code=404, detail="Không tìm thấy phiếu")
 
     updated_record = res.data[0]
-    await safe_broadcast({"type": "reception_updated", "record": updated_record})
+    background_tasks.add_task(safe_broadcast, {"type": "reception_updated", "record": updated_record})
     return {"success": True, "data": updated_record}

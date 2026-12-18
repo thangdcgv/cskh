@@ -421,7 +421,7 @@
   window.SUPABASE_URL = "{{ supabase_url | default('', true) }}";
   window.SUPABASE_ANON_KEY = "{{ supabase_anon_key | default('', true) }}";
   window.SUPABASE_KEY = window.SUPABASE_ANON_KEY;
-  window.SMS_HOTLINE = "{{ sms_hotline | default('0938580406', true) }}";
+  window.SMS_HOTLINE = "{{ sms_hotline | default('', true) }}";
   window.TRACKING_DOMAIN = "{{ tracking_domain | default('https://cskh-nu.vercel.app', true) }}";
   window.CAN_EDIT_RECEPTION = "{{ 'true' if (not user_perms or user_perms.get('can_edit', True)) else 'false' }}" === "true";
   window.CAN_DELETE_TICKET = "{{ 'true' if (user_perms and user_perms.get('can_delete')) else 'false' }}" === "true";
@@ -599,6 +599,25 @@ const EMPTY_SMS_NOTES = new Set([
   'null',
   'none',
 ]);
+
+const fetchSmsConfig = async () => {
+  try {
+    const res = await fetch(`${API_BASE}/sms-config`, {
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const hotline = String(data.sms_hotline || '').trim();
+    const tracking = String(data.tracking_domain || '').trim();
+    if (hotline) window.SMS_HOTLINE = hotline;
+    if (tracking) window.TRACKING_DOMAIN = tracking;
+    return { hotline, trackingDomain: tracking };
+  } catch (err) {
+    console.warn('Không lấy được cấu hình SMS:', err);
+    return null;
+  }
+};
 
 const sendReceptionSms = (record, hotline = '', trackingDomain = '') => {
   if (!record || !record.phone) return;
@@ -1031,7 +1050,7 @@ const loadSwrCleaningItems = () => {
   return null;
 };
 
-function CleaningBoard({ searchQuery, showToast }) {
+function CleaningBoard({ searchQuery, showToast, userDept }) {
   const initialSwr = useMemo(() => loadSwrCleaningItems(), []);
   const [items, setItems] = useState(() => initialSwr?.items || []);
   const [perms, setPerms] = useState(() => initialSwr?.permissions || { can_edit: false, can_delete: false });
@@ -1452,7 +1471,14 @@ function CleaningBoard({ searchQuery, showToast }) {
           )}
         </div>
       </div>
-
+      {!loading && !loadError && !perms.can_edit && (
+        <div className="mb-2.5 px-3 py-2 rounded-lg bg-amber-950/30 border border-amber-500/40 text-amber-200 text-xs flex items-center gap-2 shrink-0">
+          <i className="fa-solid fa-eye text-amber-400"></i>
+          <span>
+            Chế độ <strong>Chỉ xem</strong>: Phòng ban của bạn ({userDept || 'Khách'}) chỉ có thể theo dõi tiến độ dọn máy, không được thao tác.
+          </span>
+        </div>
+      )}
       {loadError && (
         <div role="alert" className="mb-3 px-3 py-2 rounded-lg border border-rose-500/50 bg-rose-950/40 text-rose-200 text-xs shrink-0">
           {loadError}
@@ -1560,7 +1586,7 @@ function ReceptionApp() {
   const [searchQuery, setSearchQuery] = useState('');
   const [records, setRecords] = useState(() => readSwrList('reception_swr_repairs'));
   const [installRecords, setInstallRecords] = useState(() => readSwrList('reception_swr_installations'));
-  const [hotlinePhone] = useState(() => String(window.SMS_HOTLINE || '0938580406').trim());
+  const [hotlinePhone, setHotlinePhone] = useState(() => String(window.SMS_HOTLINE || '').trim());
   const [trackingDomain] = useState(() => String(window.TRACKING_DOMAIN || 'https://cskh-nu.vercel.app').trim());
   const [activeWorkflow, setActiveWorkflow] = useState(() => resolveInitialWorkflow());
   const mobileTabRefs = useRef({});
@@ -2138,7 +2164,13 @@ function ReceptionApp() {
         });
     }
 
-    sendReceptionSms(record, hotlinePhone, trackingDomain);
+    const fresh = await fetchSmsConfig();
+    const useHotline = (fresh?.hotline || hotlinePhone || '').trim();
+    const useTracking = (fresh?.trackingDomain || trackingDomain || '').trim();
+    if (fresh?.hotline) setHotlinePhone(fresh.hotline);
+    if (!useHotline) showToast('⚠️ Chưa có hotline trong cấu hình hệ thống!', 'error');
+    sendReceptionSms(record, useHotline, useTracking);
+
   };
 
   const handleShareTrackingLink = async (record) => {
@@ -2173,7 +2205,10 @@ function ReceptionApp() {
       ? rawDomain.replace(/\/+$/, '')
       : `https://${rawDomain.replace(/\/+$/, '')}`;
     const shareUrl = `${baseUrl}/tracking/${encodeURIComponent(keyword)}`;
-    const displayHotline = (hotlinePhone || '0938580406').trim();
+    const fresh = await fetchSmsConfig();
+    const displayHotline = (fresh?.hotline || hotlinePhone || '').trim();
+    if (fresh?.hotline) setHotlinePhone(fresh.hotline);
+
 
     const shareContent = [
       shareUrl,
@@ -3849,7 +3884,7 @@ function ReceptionApp() {
 
         {/* BẢNG KANBAN CUỘN ĐỒNG BỘ */}
         {activeWorkflow === 'cleaning' ? (
-          <CleaningBoard searchQuery={searchQuery} showToast={showToast} />
+          <CleaningBoard searchQuery={searchQuery} showToast={showToast} userDept={userDept} />
         ) : (
         <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
           {((activeWorkflow === 'repair' && !canManageRepair) ||

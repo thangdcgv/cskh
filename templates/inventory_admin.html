@@ -805,7 +805,7 @@
 {% endblock %}
 
 {% block content %}
-<div class="inv-admin-scope">
+<div class="inv-admin-scope" data-can-manage="{{ 'true' if can_manage else 'false' }}">
   <!-- MODULE HEADER -->
   <div class="module-header">
     <div class="module-header-inner">
@@ -827,6 +827,9 @@
       </div>
       <div class="topbar-actions">
         <a href="/inventory/scan" class="btn btn-sm">+ Quét mã mới</a>
+        {% if can_manage %}
+        <button type="button" class="btn btn-sm" id="btnReconcileBase" onclick="reconcileInventoryFromBase()">Đối soát Base</button>
+        {% endif %}
         <button type="button" class="btn btn-sm" onclick="openSyncHistory()">Lịch sử đồng bộ</button>
         <button type="button" class="btn btn-sm" onclick="exportExcelFiltered()">Xuất Excel Base</button>
         {% if is_admin %}
@@ -950,6 +953,7 @@
         <button type="button" class="btn btn-sm" onclick="exportExcelSelected()">Xuất Excel</button>
         <button type="button" class="btn btn-sm btn-danger-outline" id="btnBulkReject" onclick="bulkChangeStatus('rejected')">Từ chối</button>
         <button type="button" class="btn btn-sm btn-success" id="btnBulkRestore" style="display:none;" onclick="bulkChangeStatus('pending')">Khôi phục</button>
+        <button type="button" class="btn btn-sm" onclick="clearSelection()">Bỏ chọn</button>
       </div>
     </div>
   </div>
@@ -991,11 +995,11 @@
   </div>
 
   <!-- MODAL 2: XÁC NHẬN & KẾT QUẢ ĐẨY BASE -->
-  <div id="syncModal" class="modal-backdrop" onclick="if(event.target===this) closeModal('syncModal')">
+  <div id="syncModal" class="modal-backdrop" onclick="if(event.target===this && !STATE.isSyncing) closeModal('syncModal')">
     <div class="modal-panel">
       <div class="modal-header">
         <h3 class="modal-title" id="syncModalTitle">Xác nhận đẩy đơn lên Base.vn</h3>
-        <button type="button" class="btn btn-sm" onclick="closeModal('syncModal')">Đóng</button>
+        <button type="button" class="btn btn-sm" onclick="if(!STATE.isSyncing) closeModal('syncModal')">Đóng</button>
       </div>
       <div class="modal-body" id="syncModalBody"></div>
       <div class="modal-footer" id="syncModalFooter"></div>
@@ -1014,9 +1018,10 @@
           <label>Workflow ID trên Base.vn</label>
           <input type="number" id="cfgWorkflowId" class="input" value="{{ base_workflow_id }}">
         </div>
+        <div id="cfgStatusHint" style="font-size:12px; padding:7px 9px; border-radius:8px; background:var(--bg-subtle); border:1px solid var(--border); color:var(--text-sub); display:none;"></div>
         <div class="field-group">
           <label>Base Access Token (hoặc URL Incoming Webhook)</label>
-          <input type="text" id="cfgCreateUrl" class="input" placeholder="Dán API KEY của token Cleaned (Dọn máy)...">
+          <input type="password" autocomplete="new-password" id="cfgCreateUrl" class="input" placeholder="Để trống = giữ nguyên token đã lưu">
         </div>
         <div class="field-group">
           <label>Username Base mặc định — người tạo nhiệm vụ (dự phòng)</label>
@@ -1030,8 +1035,15 @@
           <input type="text" id="cfgAssigneeUsername" class="input" placeholder="Để trống = giao cho chính người tạo nhiệm vụ">
         </div>
         <div class="field-group">
-          <label>Shared URL Secret (tùy chọn, dùng xác thực webhook trả về)</label>
-          <input type="text" id="cfgSharedSecret" class="input" placeholder="Nhập token bảo mật nếu có">
+          <label>ID lý do thất bại trên Base (dùng khi Thu hồi lô)</label>
+          <input type="text" id="cfgFailedReasonId" class="input" placeholder="Để trống = tự nhận diện từ quy trình Base">
+          <div style="font-size:11px; color:var(--text-sub); margin-top:3px; line-height:1.5;">
+            Base chỉ hỗ trợ thu hồi bằng cách đánh dấu thẻ <b>Thất bại</b> (API <code>job/fail</code>) và bắt buộc có lý do. Nhập ID lý do nếu hệ thống không tự nhận diện được.
+          </div>
+        </div>
+        <div class="field-group">
+          <label>Shared URL Secret (xác thực webhook trả về)</label>
+          <input type="password" autocomplete="new-password" id="cfgSharedSecret" class="input" placeholder="Để trống = giữ nguyên secret cũ">
         </div>
       </div>
       <div class="modal-footer">
@@ -1043,7 +1055,7 @@
 
   <!-- MODAL 4: LỊCH SỬ ĐỒNG BỘ THEO LÔ -->
   <div id="syncHistoryModal" class="modal-backdrop" onclick="if(event.target===this) closeModal('syncHistoryModal')">
-    <div class="modal-panel" style="max-width: 720px;">
+    <div class="modal-panel" style="max-width: 760px;">
       <div class="modal-header">
         <h3 class="modal-title">Lịch sử đồng bộ Base theo lô</h3>
         <button type="button" class="btn btn-sm" onclick="closeModal('syncHistoryModal')">Đóng</button>
@@ -1055,6 +1067,32 @@
       <div class="modal-footer">
         <button type="button" class="btn btn-primary" onclick="closeModal('syncHistoryModal')">Hoàn tất</button>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL 5: KẾT QUẢ ĐỐI SOÁT BASE -->
+  <div id="reconcileModal" class="modal-backdrop" onclick="if(event.target===this) closeModal('reconcileModal')">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 class="modal-title">Kết quả đối soát Base</h3>
+        <button type="button" class="btn btn-sm" onclick="closeModal('reconcileModal')">Đóng</button>
+      </div>
+      <div class="modal-body" id="reconcileModalBody"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary" onclick="closeModal('reconcileModal')">Hoàn tất</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 6: THU HỒI LÔ ĐÃ ĐẨY BASE -->
+  <div id="withdrawModal" class="modal-backdrop" onclick="if(event.target===this && !STATE.isWithdrawing) closeModal('withdrawModal')">
+    <div class="modal-panel" style="max-width: 640px;">
+      <div class="modal-header">
+        <h3 class="modal-title" id="withdrawModalTitle">Thu hồi lô</h3>
+        <button type="button" class="btn btn-sm" onclick="if(!STATE.isWithdrawing) closeModal('withdrawModal')">Đóng</button>
+      </div>
+      <div class="modal-body" id="withdrawModalBody"></div>
+      <div class="modal-footer" id="withdrawModalFooter"></div>
     </div>
   </div>
 
@@ -1080,10 +1118,18 @@
     precheckBatches: [],
     hasSyncedTarget: false,
     hasMissingModel: false,
+    itemCache: {},
+    cleanTargetIds: [],
+    isSyncing: false,
+    isWithdrawing: false,
+    historyBatches: [],
+    hasSavedBaseToken: false,
+    precheckReqId: 0,
     debounceTimer: null,
     activeAbortController: null
   };
 
+  const CAN_MANAGE = document.querySelector('.inv-admin-scope')?.dataset.canManage === 'true';
   const CURRENT_ACTOR_NAME = (document.getElementById('filterScanner')?.dataset.actor || '').trim();
   const CATALOG_CACHE_KEY = 'dt_inv_printer_catalog_v1';
   const CATALOG_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -1120,7 +1166,8 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function openModal(id) {
@@ -1284,19 +1331,23 @@
     STATE.total = data.total || 0;
 
     STATE.items.forEach(item => {
-      if (!STATE.edits[item.id] || !STATE.edits[item.id].dirty) {
-        const savedCounter = (item.sync_records && item.sync_records[0] && item.sync_records[0].counter_date != null)
+      STATE.itemCache[String(item.id)] = item;
+      const prevEd = STATE.edits[item.id];
+      if (prevEd && prevEd.dirty) return;
+      const savedCounter = (prevEd && prevEd.counterDirty)
+        ? prevEd.counter_date
+        : ((item.sync_records && item.sync_records[0] && item.sync_records[0].counter_date != null)
           ? String(item.sync_records[0].counter_date)
-          : (item.default_counter_date != null ? String(item.default_counter_date) : '0');
-        STATE.edits[item.id] = {
-          model_name: item.model_name || '',
-          printer_id: item.printer_id ?? null,
-          batch_code: item.batch_code || '',
-          is_split: Boolean(item.default_is_split),
-          counter_date: savedCounter,
-          dirty: false
-        };
-      }
+          : (item.default_counter_date != null ? String(item.default_counter_date) : '0'));
+      STATE.edits[item.id] = {
+        model_name: item.model_name || '',
+        printer_id: item.printer_id ?? null,
+        batch_code: item.batch_code || '',
+        is_split: Boolean(item.default_is_split),
+        counter_date: savedCounter,
+        counterDirty: Boolean(prevEd && prevEd.counterDirty),
+        dirty: false
+      };
     });
 
     renderItems();
@@ -1333,7 +1384,9 @@
       const cachedRaw = sessionStorage.getItem(cacheKey);
       if (cachedRaw) {
         const cached = JSON.parse(cachedRaw);
-        if (cached && cached.ok) _applyItemsResponseData(cached);
+        if (cached && cached.data && (Date.now() - cached.ts) < 60000) {
+          _applyItemsResponseData(cached.data);
+        }
       }
     } catch (_) {}
 
@@ -1342,12 +1395,12 @@
         signal: controller.signal
       });
       const data = await res.json();
-      if (!data.ok) {
+      if (!res.ok || !data.ok) {
         showToast(data.detail || 'Lỗi tải dữ liệu kho', true);
         return;
       }
       try {
-        sessionStorage.setItem(cacheKey, JSON.stringify(data));
+        sessionStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), data }));
       } catch (_) {}
       _applyItemsResponseData(data);
     } catch (err) {
@@ -1541,7 +1594,9 @@
     ed.model_name = val;
     const matchedId = STATE.printerByName[val.trim().toLowerCase()];
     ed.printer_id = matchedId !== undefined ? matchedId : null;
-    ed.is_split = detectSplitFromModel(val);
+    if (!ed.splitManual) {
+      ed.is_split = detectSplitFromModel(val);
+    }
     ed.dirty = true;
 
     const prevEl = document.getElementById('preview-' + id);
@@ -1564,6 +1619,7 @@
     const item = STATE.items.find(x => x.id === id);
     if (!ed || !item) return;
     ed.counter_date = val;
+    ed.counterDirty = true;
     const prevEl = document.getElementById('preview-' + id);
     if (prevEl) prevEl.innerHTML = buildPreviewHtml(item, ed);
   }
@@ -1573,6 +1629,7 @@
     const item = STATE.items.find(x => x.id === id);
     if (!ed || !item) return;
     ed.is_split = checked;
+    ed.splitManual = true;
     ed.dirty = true;
     const prevEl = document.getElementById('preview-' + id);
     if (prevEl) prevEl.innerHTML = buildPreviewHtml(item, ed);
@@ -1667,7 +1724,11 @@
       STATE.total = Math.max(0, STATE.total - 1);
       _adjustTabCounters(prevStatus, newStatus, 1);
       updateBulkBar();
-      renderItems();
+      if (STATE.items.length === 0 && STATE.page > 1) {
+        reloadItems(STATE.page - 1);
+      } else {
+        renderItems();
+      }
       showToast(newStatus === 'rejected' ? 'Đã chuyển sang Từ chối.' : 'Đã khôi phục về Chờ đẩy Base.');
     } catch (e) {
       if (cardEl) cardEl.style.opacity = '1';
@@ -1695,6 +1756,18 @@
         const chk = card.querySelector('.item-serial-wrap input[type="checkbox"]');
         if (chk) chk.checked = checked;
       }
+    });
+    updateBulkBar();
+  }
+
+  function clearSelection() {
+    STATE.selectedIds.clear();
+    const chkAll = document.getElementById('chkSelectAll');
+    if (chkAll) chkAll.checked = false;
+    document.querySelectorAll('.inv-admin-scope .item-card.selected').forEach(card => {
+      card.classList.remove('selected');
+      const chk = card.querySelector('.item-serial-wrap input[type="checkbox"]');
+      if (chk) chk.checked = false;
     });
     updateBulkBar();
   }
@@ -1754,19 +1827,34 @@
         showToast(data.detail || 'Cập nhật hàng loạt thất bại', true);
         return;
       }
+      if (rememberRule && modelVal && (splitChoice === 'split' || splitChoice === 'full')) {
+        STATE.rulesMap[modelVal.toLowerCase()] = (splitChoice === 'split');
+      }
       ids.forEach(id => {
         if (STATE.edits[id]) {
-          if (modelVal) STATE.edits[id].model_name = modelVal;
+          if (modelVal) {
+            STATE.edits[id].model_name = modelVal;
+            STATE.edits[id].printer_id = payload.printer_id ?? null;
+          }
           if (batchVal) STATE.edits[id].batch_code = batchVal;
-          if (splitChoice === 'split') STATE.edits[id].is_split = true;
-          else if (splitChoice === 'full') STATE.edits[id].is_split = false;
+          if (splitChoice === 'split') {
+            STATE.edits[id].is_split = true;
+            STATE.edits[id].splitManual = true;
+          } else if (splitChoice === 'full') {
+            STATE.edits[id].is_split = false;
+            STATE.edits[id].splitManual = true;
+          }
           STATE.edits[id].dirty = false;
         }
-        const it = STATE.items.find(x => x.id === id);
-        if (it) {
-          if (modelVal) it.model_name = modelVal;
+        const targets = [STATE.itemCache[String(id)], STATE.items.find(x => String(x.id) === String(id))];
+        targets.forEach(it => {
+          if (!it) return;
+          if (modelVal) {
+            it.model_name = modelVal;
+            it.printer_id = payload.printer_id ?? null;
+          }
           if (batchVal) it.batch_code = batchVal;
-        }
+        });
       });
       _clearItemsCache();
       closeModal('bulkEditModal');
@@ -1780,6 +1868,9 @@
   async function bulkChangeStatus(newStatus) {
     const ids = Array.from(STATE.selectedIds);
     if (ids.length === 0) return;
+    if (newStatus === 'rejected' && !confirm(`Xác nhận chuyển ${ids.length} máy đang chọn sang Từ chối?`)) {
+      return;
+    }
     const prevStatus = STATE.status;
     try {
       const res = await fetch('/api/inventory-admin/bulk-update', {
@@ -1802,7 +1893,11 @@
       _clearItemsCache();
       _adjustTabCounters(prevStatus, newStatus, ids.length);
       updateBulkBar();
-      renderItems();
+      if (STATE.items.length === 0 && STATE.page > 1) {
+        reloadItems(STATE.page - 1);
+      } else {
+        renderItems();
+      }
       showToast(`Đã cập nhật trạng thái cho ${data.updated_count} máy.`);
     } catch (e) {
       showToast('Lỗi kết nối.', true);
@@ -1823,7 +1918,7 @@
 
   async function renderSyncConfirmModal() {
     const targetItems = STATE.syncTargetIds
-      .map(id => STATE.items.find(x => x.id === id))
+      .map(id => STATE.itemCache[String(id)] || STATE.items.find(x => String(x.id) === String(id)))
       .filter(Boolean);
 
     if (targetItems.length === 0) return;
@@ -1919,11 +2014,7 @@
         ${syncedCount > 0 ? `
           <div style="background:var(--alert-warn-bg); border:1px solid var(--alert-warn-border); color:var(--alert-warn-text); padding:9px 11px; border-radius:8px; font-size:12.5px;">
             <b>${syncedCount} máy đã được đồng bộ Base trước đó.</b>
-            Hệ thống sẽ <b>bỏ qua</b> các máy này để tránh tạo thẻ trùng.
-            <label style="display:flex; align-items:flex-start; gap:8px; margin-top:7px; cursor:pointer;">
-              <input type="checkbox" id="chkForceResync" class="chk" onchange="toggleForceResync(this.checked)">
-              <span style="font-size:12px;">Tôi hiểu và muốn <b>đẩy lại</b> ${syncedCount} máy này (sẽ tạo thẻ trùng trên Base)</span>
-            </label>
+            Các máy này không thể đẩy lại. Nếu cần tạo lại thẻ, hãy dùng <b>Thu hồi lô</b> trong Lịch sử đồng bộ rồi khôi phục đơn về chờ đẩy.
           </div>
         ` : ''}
         ${batchWarnHtml ? `<div style="display:flex; flex-direction:column; gap:6px;">${batchWarnHtml}</div>` : ''}
@@ -1939,8 +2030,23 @@
         </div>
       `;
 
+      const cleanIds = targetItems
+        .filter(item => {
+          const pk = STATE.precheckMap[String(item.id)] || {};
+          const ed = STATE.edits[item.id] || {};
+          const model = (ed.model_name || item.model_name || '').trim();
+          return model && !pk.synced && !pk.status_verified;
+        })
+        .map(item => String(item.id));
+      STATE.cleanTargetIds = cleanIds;
+
       document.getElementById('syncModalFooter').innerHTML = `
-        <button type="button" class="btn" onclick="closeModal('syncModal')">Hủy</button>
+        <button type="button" class="btn" onclick="if(!STATE.isSyncing) closeModal('syncModal')">Hủy</button>
+        ${syncedCount > 0 && cleanIds.length > 0 ? `
+          <button type="button" class="btn btn-success" onclick="pushOnlyCleanItems()">
+            Chỉ đẩy ${cleanIds.length} máy mới
+          </button>
+        ` : ''}
         <button
           type="button"
           class="btn btn-primary"
@@ -1954,14 +2060,20 @@
     _paintModalContent();
     openModal('syncModal');
 
+    const reqId = ++STATE.precheckReqId;
     try {
       const res = await fetch('/api/inventory-admin/sync-precheck', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: STATE.syncTargetIds })
       });
-      const d = await res.json();
-      if (d.ok && document.getElementById('syncModal').classList.contains('open')) {
+      const d = await res.json().catch(() => ({}));
+      if (
+        reqId === STATE.precheckReqId &&
+        !STATE.isSyncing &&
+        d.ok &&
+        document.getElementById('syncModal').classList.contains('open')
+      ) {
         (d.items || []).forEach(it => { STATE.precheckMap[String(it.serial_id)] = it; });
         STATE.precheckBatches = d.batches || [];
         _paintModalContent();
@@ -1969,22 +2081,21 @@
     } catch (_) {}
   }
 
-  function toggleForceResync(checked) {
-    const btn = document.getElementById('btnConfirmPushBase');
-    if (!btn) return;
-    btn.disabled = !checked || Boolean(STATE.hasMissingModel);
-    btn.textContent = checked ? 'Đẩy lại (tạo thẻ trùng)' : 'Xác nhận đẩy';
+  function pushOnlyCleanItems() {
+    if (STATE.isSyncing || !STATE.cleanTargetIds || !STATE.cleanTargetIds.length) return;
+    STATE.syncTargetIds = [...STATE.cleanTargetIds];
+    renderSyncConfirmModal();
   }
 
   async function executePushToBase() {
-    const forceBox = document.getElementById('chkForceResync');
-    const force = Boolean(forceBox && forceBox.checked);
+    if (STATE.isSyncing) return;
 
-    if (STATE.hasSyncedTarget && !force) {
-      showToast('Có máy đã đồng bộ trước đó. Tick ô xác nhận nếu thực sự muốn đẩy lại.', true);
+    if (STATE.hasSyncedTarget) {
+      showToast('Có máy đã đồng bộ trước đó. Hãy dùng "Chỉ đẩy máy mới" hoặc bỏ chọn các máy đó.', true);
       return;
     }
 
+    STATE.isSyncing = true;
     const btn = document.getElementById('btnConfirmPushBase');
     if (btn) {
       btn.disabled = true;
@@ -1992,7 +2103,7 @@
     }
 
     const payloadItems = STATE.syncTargetIds.map(id => {
-      const item = STATE.items.find(x => x.id === id) || {};
+      const item = STATE.itemCache[String(id)] || STATE.items.find(x => String(x.id) === String(id)) || {};
       const ed = STATE.edits[id] || {};
       return {
         serial_id: id,
@@ -2009,9 +2120,17 @@
       const res = await fetch('/api/inventory-admin/sync-base', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items: payloadItems, force })
+        body: JSON.stringify({ items: payloadItems })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 409) {
+        showToast(data.detail || 'Có mã serial đang được đẩy ở phiên khác, vui lòng thử lại sau.', true);
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Thử lại';
+        }
+        return;
+      }
       if (!res.ok || !data.ok) {
         showToast(data.detail || 'Đẩy đồng bộ thất bại', true);
         if (btn) {
@@ -2027,8 +2146,11 @@
           : '';
         if (r.ok && r.skipped) {
           const parts = (r.already_parts || []).map(p => `${p.label}${p.synced_at ? ' • ' + p.synced_at : ''}`).join(' | ');
+          const note = r.base_matched
+            ? 'đã có sẵn trên Base, đã đồng bộ vào App (không tạo thẻ mới)'
+            : 'đã đồng bộ trước đó, bỏ qua';
           return `<div style="padding:6px 8px; border-radius:7px; background:var(--alert-info-bg); color:var(--alert-info-text); font-size:12px;">
-            ⏭ <strong>${escapeHtml(r.serial_number)}</strong>: đã đồng bộ trước đó, bỏ qua${parts ? `<div style="font-size:11px; margin-top:2px;">${escapeHtml(parts)}</div>` : ''}${warnHtml}</div>`;
+            ⏭ <strong>${escapeHtml(r.serial_number)}</strong>: ${note}${parts ? `<div style="font-size:11px; margin-top:2px;">${escapeHtml(parts)}</div>` : ''}${warnHtml}</div>`;
         }
         if (r.ok) {
           const cardNames = (r.cards || []).map(c => c.job_name).join(' + ');
@@ -2074,13 +2196,16 @@
         renderItems();
       }
       updateBulkBar();
-      reloadItems(STATE.page);
+      const targetPage = (STATE.items.length === 0 && STATE.page > 1) ? STATE.page - 1 : STATE.page;
+      reloadItems(targetPage);
     } catch (e) {
       showToast('Lỗi mạng khi đẩy đồng bộ lên Base.', true);
       if (btn) {
         btn.disabled = false;
         btn.textContent = 'Thử lại';
       }
+    } finally {
+      STATE.isSyncing = false;
     }
   }
 
@@ -2134,29 +2259,47 @@
   }
 
   function exportExcelFiltered() {
-    const batch = document.getElementById('filterBatch').value || null;
-    const scanner = document.getElementById('filterScanner').value || null;
     downloadExcelWithPayload({
       status: STATE.status,
-      batch_code: batch,
-      created_by_name: scanner,
+      q: document.getElementById('filterSearch').value.trim() || null,
+      batch_code: document.getElementById('filterBatch').value || null,
+      created_by_name: document.getElementById('filterScanner').value || null,
+      date_from: document.getElementById('filterDateFrom').value || null,
+      date_to: document.getElementById('filterDateTo').value || null,
+      scan_source: document.getElementById('filterSource').value || null,
       ...buildExportMaps()
     });
   }
 
   async function openConfigModal() {
+    document.getElementById('cfgCreateUrl').value = '';
+    document.getElementById('cfgSharedSecret').value = '';
+    const hint = document.getElementById('cfgStatusHint');
+    hint.style.display = 'none';
+    STATE.hasSavedBaseToken = false;
+    STATE.configLoaded = false;
     try {
       const res = await fetch('/api/inventory-admin/config');
       const data = await res.json();
-      if (data.ok) {
+      if (res.ok && data.ok) {
+        STATE.hasSavedBaseToken = Boolean(data.has_create_url);
         document.getElementById('cfgWorkflowId').value = data.workflow_id || 19844;
-        if (data.webhook_create_url) {
-          document.getElementById('cfgCreateUrl').value = data.webhook_create_url;
-        }
         document.getElementById('cfgCreatorUsername').value = data.creator_username || '';
         document.getElementById('cfgAssigneeUsername').value = data.username || '';
+        document.getElementById('cfgFailedReasonId').value = data.failed_reason_id || '';
+        STATE.configLoaded = true;
+        const parts = [];
+        parts.push(
+          data.has_create_url
+            ? `Token: đã có (${data.masked_create_url || '***'}${data.using_fallback_token ? ' — đang mượn token dự phòng' : ''})`
+            : 'Token: chưa cấu hình'
+        );
+        parts.push(`Secret webhook: ${data.has_shared_secret ? 'đã cấu hình' : 'chưa có'}`);
+        if (data.effective_username) parts.push(`Người tạo mặc định: @${data.effective_username}`);
+        hint.textContent = parts.join(' • ');
+        hint.style.display = 'block';
       }
-    } catch (e) {}
+    } catch (_) {}
     openModal('configModal');
   }
 
@@ -2183,13 +2326,17 @@
         body.innerHTML = '<div class="empty-state">Chưa có lô nào được đẩy lên Base.</div>';
         return;
       }
-      const rows = data.batches.map(b => `
+      STATE.historyBatches = data.batches;
+      const rows = data.batches.map((b, idx) => `
         <tr style="border-bottom:1px solid var(--border);">
           <td style="padding:7px 6px; font-weight:700; font-size:12.5px;">${escapeHtml(b.batch_code)}</td>
           <td style="padding:7px 6px; text-align:center; font-size:12.5px;">${b.serial_count}</td>
           <td style="padding:7px 6px; text-align:center; font-size:12.5px;">${b.cards}</td>
           <td style="padding:7px 6px; font-size:12px; color:var(--text-sub);">${escapeHtml(b.last_synced_at || '-')}</td>
           <td style="padding:7px 6px; font-size:12px; color:var(--text-sub);">${escapeHtml(b.last_synced_by || '-')}</td>
+          ${CAN_MANAGE ? `<td style="padding:7px 6px; text-align:center;">${b.withdrawable
+            ? `<button type="button" class="btn btn-sm btn-danger-outline" onclick="openWithdrawModal(${idx})">Thu hồi lô</button>`
+            : '-'}</td>` : ''}
         </tr>`).join('');
       body.innerHTML = `
         <div style="font-size:12px; color:var(--text-sub); margin-bottom:6px;">
@@ -2204,6 +2351,7 @@
                 <th style="padding:6px;">Số thẻ</th>
                 <th style="padding:6px;">Lần cuối</th>
                 <th style="padding:6px;">Người đẩy</th>
+                ${CAN_MANAGE ? '<th style="padding:6px;">Thao tác</th>' : ''}
               </tr>
             </thead>
             <tbody>${rows}</tbody>
@@ -2216,25 +2364,30 @@
 
   async function saveBaseConfig() {
     const urlVal = document.getElementById('cfgCreateUrl').value.trim();
-    const wfId = parseInt(document.getElementById('cfgWorkflowId').value || '19844', 10);
+    const wfId = parseInt(document.getElementById('cfgWorkflowId').value || '19844', 10) || 19844;
     const secretVal = document.getElementById('cfgSharedSecret').value.trim();
     const creatorVal = document.getElementById('cfgCreatorUsername').value.trim().replace(/^@/, '');
     const assigneeVal = document.getElementById('cfgAssigneeUsername').value.trim().replace(/^@/, '');
-    if (!urlVal) {
+
+    if (!urlVal && !STATE.hasSavedBaseToken) {
       showToast('Vui lòng nhập Access Token hoặc URL API của Base.vn', true);
       return;
     }
+
+    const payload = {
+      workflow_id: wfId,
+      creator_username: creatorVal,
+      username: assigneeVal
+    };
+    if (urlVal) payload.webhook_create_url = urlVal;
+    if (STATE.configLoaded) payload.failed_reason_id = document.getElementById('cfgFailedReasonId').value.trim();
+    if (secretVal) payload.shared_secret = secretVal; // Để trống = KHÔNG gửi, tránh xóa trắng secret cũ
+
     try {
       const res = await fetch('/api/inventory-admin/config/base-url', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          webhook_create_url: urlVal,
-          workflow_id: wfId,
-          shared_secret: secretVal,
-          creator_username: creatorVal,
-          username: assigneeVal
-        })
+        body: JSON.stringify(payload)
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
@@ -2257,5 +2410,250 @@
   document.addEventListener('DOMContentLoaded', () => {
     Promise.all([loadPrinterCatalog(), reloadItems(1)]);
   });
+  function _statBox(label, value, tone) {
+    const colors = {
+      ok: 'var(--alert-ok-bg); color:var(--alert-ok-text)',
+      info: 'var(--alert-info-bg); color:var(--alert-info-text)',
+      warn: 'var(--alert-warn-bg); color:var(--alert-warn-text)',
+      err: 'var(--alert-err-bg); color:var(--alert-err-text)'
+    };
+    return `<div style="flex:1 1 120px; padding:9px 10px; border-radius:8px; background:${colors[tone] || colors.info}; text-align:center;">
+      <div style="font-size:20px; font-weight:800;">${value}</div>
+      <div style="font-size:11.5px;">${label}</div>
+    </div>`;
+  }
+
+  function _warningsHtml(list) {
+    return (list || []).length
+      ? `<div style="background:var(--alert-warn-bg); border:1px solid var(--alert-warn-border); color:var(--alert-warn-text); padding:8px 10px; border-radius:8px; font-size:12px; line-height:1.5;">
+          ${list.map(w => '⚠ ' + escapeHtml(w)).join('<br>')}
+        </div>`
+      : '';
+  }
+
+  function showReconcileResult(data) {
+    const scannedJobs = Number(data.scanned_jobs || 0);
+    const pendingSerials = Number(data.pending_serials || 0);
+    const affectedItems = Number(data.affected_items || 0);
+    const linkedSerials = Number(data.linked_serials || 0);
+    const matchedJobs = Number(data.matched_jobs || 0);
+    const alreadyLinked = Number(data.already_linked || 0);
+    const unmatchedSerials = Number(data.unmatched_serials || 0);
+    const failedJobs = Number(data.failed_jobs || 0);
+
+    const matched = (data.results || []).map(r => {
+      const isOk = Boolean(r.ok);
+      const bg = isOk ? 'var(--alert-ok-bg)' : 'var(--alert-err-bg)';
+      const fg = isOk ? 'var(--alert-ok-text)' : 'var(--alert-err-text)';
+      const jobsText = (r.jobs || []).map(j => escapeHtml(j.name || j.job_id)).join(' + ');
+      const stateLabel = isOk ? '✓ Đã liên kết' : '✕ Lỗi ghi liên kết vào App';
+      return `
+        <div style="padding:6px 8px; border-radius:7px; background:${bg}; color:${fg}; font-size:12px;">
+          <strong>${escapeHtml(r.serial_number || r.serial_id)}</strong>
+          <span> — ${jobsText}</span>
+          <div style="font-size:11px; opacity:0.9; margin-top:2px;">${stateLabel}</div>
+        </div>`;
+    }).join('');
+
+    document.getElementById('reconcileModalBody').innerHTML = `
+      <div style="font-size:12.5px; color:var(--text-sub);">
+        Đã quét <b>${scannedJobs}</b> thẻ trên Base #{{ base_workflow_id }} và đối chiếu <b>${pendingSerials}</b> đơn chờ đẩy.
+        ${affectedItems ? `<b>${affectedItems}</b> đơn đã chuyển sang <b>Đã đẩy Base</b>.` : ''}
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        ${_statBox('Serial liên kết mới', linkedSerials, 'ok')}
+        ${_statBox('Thẻ mới tìm thấy', matchedJobs, 'ok')}
+        ${_statBox('Thẻ đã có trước đó', alreadyLinked, 'info')}
+        ${_statBox('Chưa có trên Base', unmatchedSerials, unmatchedSerials ? 'warn' : 'info')}
+        ${_statBox('Lỗi ghi liên kết', failedJobs, failedJobs ? 'err' : 'info')}
+      </div>
+      ${_warningsHtml(data.warnings)}
+      ${matched ? `<div style="display:flex; flex-direction:column; gap:5px; max-height:240px; overflow-y:auto;">${matched}</div>` : ''}
+    `;
+    openModal('reconcileModal');
+  }
+
+  async function reconcileInventoryFromBase() {
+    const btn = document.getElementById('btnReconcileBase');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Đang quét Base...';
+    }
+    try {
+      const res = await fetch('/api/inventory-admin/reconcile-base', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}'
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        showToast(data.detail || 'Đối soát Base thất bại', true);
+        return;
+      }
+      _clearItemsCache();
+      STATE.selectedIds.clear();
+      updateBulkBar();
+      await reloadItems(1);
+      showReconcileResult(data);
+    } catch (_) {
+      showToast('Mất kết nối khi đối soát Base.', true);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Đối soát Base';
+      }
+    }
+  }
+
+  async function openWithdrawModal(idx) {
+    const batch = STATE.historyBatches[idx];
+    if (!batch || STATE.isWithdrawing) return;
+    STATE.withdrawPreview = null;
+    document.getElementById('withdrawModalTitle').textContent = `Thu hồi lô ${batch.batch_code}`;
+    document.getElementById('withdrawModalBody').innerHTML = '<div class="empty-state">Đang tải danh sách thẻ sẽ thu hồi...</div>';
+    document.getElementById('withdrawModalFooter').innerHTML =
+      `<button type="button" class="btn" onclick="closeModal('withdrawModal')">Đóng</button>`;
+    openModal('withdrawModal');
+    try {
+      const res = await fetch('/api/inventory-admin/withdraw-batch/preview?batch_code=' + encodeURIComponent(batch.batch_code));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        document.getElementById('withdrawModalBody').innerHTML =
+          `<div class="empty-state">${escapeHtml(data.detail || 'Không tải được thông tin lô.')}</div>`;
+        return;
+      }
+      STATE.withdrawPreview = data;
+      renderWithdrawPreview();
+    } catch (_) {
+      document.getElementById('withdrawModalBody').innerHTML = '<div class="empty-state">Mất kết nối máy chủ.</div>';
+    }
+  }
+
+  function renderWithdrawPreview() {
+    const d = STATE.withdrawPreview;
+    if (!d) return;
+    if (!d.job_count && !d.orphan_rows) {
+      document.getElementById('withdrawModalBody').innerHTML =
+        `<div class="empty-state">Lô <b>${escapeHtml(d.batch_code)}</b> không còn thẻ nào cần thu hồi.</div>${_warningsHtml(d.warnings)}`;
+      return;
+    }
+    const jobsHtml = (d.jobs || []).map(j => `
+      <div style="padding:4px 7px; border-radius:6px; background:var(--bg-subtle); font-size:11.5px;">
+        <strong>${escapeHtml(j.serial_number || '')}</strong> — ${escapeHtml(j.name || j.job_id)}
+        ${j.source === 'base' ? '<span style="color:var(--warning);">(tạo ngoài App)</span>' : ''}
+      </div>`).join('');
+    const options = d.failed_reason_options || [];
+    const reasonHtml = d.failed_reason_ready
+      ? ''
+      : (options.length
+        ? `<div class="field-group">
+            <label>Lý do thất bại trên Base (bắt buộc)</label>
+            <select id="withdrawReasonSelect" class="select" onchange="onWithdrawConfirmInput()">
+              <option value="">-- Chọn lý do --</option>
+              ${options.map(o => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.name || o.id)}</option>`).join('')}
+            </select>
+          </div>`
+        : `<div style="background:var(--alert-err-bg); border:1px solid var(--alert-err-border); color:var(--alert-err-text); padding:8px 10px; border-radius:8px; font-size:12px;">
+            Chưa xác định được lý do thất bại trên Base. Nhập <b>ID lý do thất bại</b> trong Cấu hình Base trước khi thu hồi.
+          </div>`);
+    document.getElementById('withdrawModalBody').innerHTML = `
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        ${_statBox('Số máy', d.serial_count, 'info')}
+        ${_statBox('Số thẻ Base', d.job_count, 'warn')}
+        ${_statBox('Thẻ tạo ngoài App', d.base_only_jobs, 'info')}
+      </div>
+      <div style="font-size:12px; color:var(--text-sub);">
+        Đồng bộ lần cuối: <b>${escapeHtml(fmtDateTime(d.last_synced_at) || '-')}</b>${d.last_synced_by ? ' bởi <b>' + escapeHtml(d.last_synced_by) + '</b>' : ''}
+      </div>
+      <div style="background:var(--alert-warn-bg); border:1px solid var(--alert-warn-border); color:var(--alert-warn-text); padding:8px 10px; border-radius:8px; font-size:12px; line-height:1.5;">
+        Mọi thẻ Base của các serial trong lô sẽ bị đánh dấu <b>Thất bại</b> (Base không hỗ trợ xóa qua API),
+        liên kết trong App được gỡ và đơn chuyển sang <b>Từ chối</b>. Thẻ đã hoàn thành trên Base sẽ không bị thu hồi.
+      </div>
+      ${_warningsHtml(d.warnings)}
+      <div style="display:flex; flex-direction:column; gap:4px; max-height:200px; overflow-y:auto;">${jobsHtml}</div>
+      ${reasonHtml}
+      <div class="field-group">
+        <label>Gõ <b>${escapeHtml(d.confirmation_text)}</b> để xác nhận</label>
+        <input type="text" id="withdrawConfirmInput" class="input" autocomplete="off" oninput="onWithdrawConfirmInput()">
+      </div>
+    `;
+    document.getElementById('withdrawModalFooter').innerHTML = `
+      <button type="button" class="btn" onclick="closeModal('withdrawModal')">Hủy</button>
+      <button type="button" class="btn btn-danger-outline" id="btnConfirmWithdraw" disabled onclick="executeWithdrawBatch()">Thu hồi lô</button>
+    `;
+  }
+
+  function onWithdrawConfirmInput() {
+    const d = STATE.withdrawPreview;
+    const btn = document.getElementById('btnConfirmWithdraw');
+    if (!d || !btn) return;
+    const typed = (document.getElementById('withdrawConfirmInput')?.value || '').trim().toUpperCase();
+    const sel = document.getElementById('withdrawReasonSelect');
+    const reasonOk = d.failed_reason_ready || Boolean(sel && sel.value);
+    btn.disabled = STATE.isWithdrawing || typed !== d.confirmation_text || !reasonOk;
+  }
+
+  async function executeWithdrawBatch() {
+    const d = STATE.withdrawPreview;
+    if (!d || STATE.isWithdrawing) return;
+    STATE.isWithdrawing = true;
+    const btn = document.getElementById('btnConfirmWithdraw');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Đang thu hồi trên Base...';
+    }
+    const sel = document.getElementById('withdrawReasonSelect');
+    try {
+      const res = await fetch('/api/inventory-admin/withdraw-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          batch_code: d.batch_code,
+          confirmation: document.getElementById('withdrawConfirmInput').value.trim(),
+          failed_reason_id: sel && sel.value ? sel.value : null
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        showToast(data.detail || 'Thu hồi thất bại', true);
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Thử lại';
+        }
+        return;
+      }
+      const labels = { withdrawn: 'Đã thu hồi', already: 'Đã thất bại/không còn trên Base', failed: 'Lỗi' };
+      const rowsHtml = (data.results || []).map(r => {
+        const ok = r.status !== 'failed';
+        return `<div style="padding:5px 8px; border-radius:7px; background:${ok ? 'var(--alert-ok-bg)' : 'var(--alert-err-bg)'}; color:${ok ? 'var(--alert-ok-text)' : 'var(--alert-err-text)'}; font-size:12px;">
+          ${ok ? '✓' : '✕'} <strong>${escapeHtml(r.serial_number || '')}</strong> — ${escapeHtml(r.name || r.job_id)}:
+          ${labels[r.status] || r.status}${r.error ? ' — ' + escapeHtml(r.error) : ''}</div>`;
+      }).join('');
+      document.getElementById('withdrawModalTitle').textContent =
+        `Kết quả: ${data.withdrawn_jobs} thu hồi / ${data.already_withdrawn} đã thất bại sẵn / ${data.failed_jobs} lỗi`;
+      document.getElementById('withdrawModalBody').innerHTML = `
+        ${data.message ? `<div class="empty-state">${escapeHtml(data.message)}</div>` : ''}
+        ${data.complete ? '' : '<div style="font-size:12px; color:var(--alert-warn-text);">Một số thẻ chưa thu hồi được; liên kết của các thẻ đó được giữ nguyên, có thể chạy lại thu hồi.</div>'}
+        <div style="font-size:12px; color:var(--text-sub);">${data.affected_items} đơn đã chuyển sang Từ chối.</div>
+        ${_warningsHtml(data.warnings)}
+        <div style="display:flex; flex-direction:column; gap:5px; max-height:280px; overflow-y:auto;">${rowsHtml}</div>
+      `;
+      document.getElementById('withdrawModalFooter').innerHTML =
+        `<button type="button" class="btn btn-primary" onclick="closeModal('withdrawModal')">Hoàn tất</button>`;
+      _clearItemsCache();
+      STATE.selectedIds.clear();
+      updateBulkBar();
+      loadSyncHistory();
+      reloadItems(1);
+    } catch (_) {
+      showToast('Mất kết nối khi thu hồi lô.', true);
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Thử lại';
+      }
+    } finally {
+      STATE.isWithdrawing = false;
+    }
+  }
 </script>
 {% endblock %}

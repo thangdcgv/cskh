@@ -284,44 +284,45 @@
      MODAL THÊM / SỬA MÃ LỖI (CHỈ HIỂN THỊ KHI CÓ QUYỀN QUẢN LÝ)
      ========================================================= -->
 {% if _can_manage %}
-<div id="errorFormModal" class="hidden fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto overscroll-contain">
-    <div class="w-full max-w-2xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-2.5rem)] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden my-auto">
-        <div class="shrink-0 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-            <h2 id="formModalTitle" class="min-w-0 text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2 leading-snug">
-                <i class="fa-solid fa-circle-plus text-sky-500 shrink-0"></i>
-                <span class="truncate">Thêm Mã Lỗi Máy In Mới</span>
+<div id="errorFormModal"
+     class="efm-backdrop is-hidden"
+     role="dialog"
+     aria-modal="true"
+     aria-labelledby="formModalTitle"
+     onclick="if (event.target === this) closeErrorFormModal()">
+    <div class="efm-dialog">
+        <div class="efm-header">
+            <h2 id="formModalTitle" class="efm-title">
+                <i class="fa-solid fa-circle-plus efm-title-icon"></i>
+                <span class="efm-title-text">Thêm Mã Lỗi Máy In Mới</span>
             </h2>
-            <button type="button" onclick="closeErrorFormModal()" title="Đóng" aria-label="Đóng"
-                    class="shrink-0 w-9 h-9 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 flex items-center justify-center transition cursor-pointer">
+            <button type="button" onclick="closeErrorFormModal()" title="Đóng" aria-label="Đóng" class="efm-close-btn">
                 <i class="fa-solid fa-xmark"></i>
             </button>
         </div>
 
-        <form id="errorCodeForm" onsubmit="submitErrorCodeForm(event)" class="flex flex-col flex-1 min-h-0 text-xs">
+        <form id="errorCodeForm" onsubmit="submitErrorCodeForm(event)" class="efm-form">
             <input type="hidden" id="frmId" value="">
 
-            <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-3.5">
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                        <label for="frmBrand" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Hãng sản xuất *</label>
-                        <select id="frmBrand" required
-                                class="w-full h-10 sm:h-9 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-sm sm:text-xs focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition">
+            <div class="efm-body">
+                <div class="efm-grid-3">
+                    <div class="efm-field">
+                        <label for="frmBrand" class="efm-label">Hãng sản xuất *</label>
+                        <select id="frmBrand" required class="efm-control">
                             {% for b in brands %}
                             <option value="{{ b }}">{{ b }}</option>
                             {% endfor %}
                         </select>
                     </div>
 
-                    <div>
-                        <label for="frmCode" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Mã lỗi (Error Code) *</label>
-                        <input type="text" id="frmCode" required autocomplete="off" placeholder="VD: 0x97, 5B00, SC 542..."
-                               class="w-full h-10 sm:h-9 px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm sm:text-xs font-mono font-bold focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition">
+                    <div class="efm-field">
+                        <label for="frmCode" class="efm-label">Mã lỗi (Error Code) *</label>
+                        <input type="text" id="frmCode" required autocomplete="off" placeholder="VD: 0x97, 5B00, SC 542..." class="efm-control efm-mono">
                     </div>
 
-                    <div>
-                        <label for="frmSeverity" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Mức độ xử lý *</label>
-                        <select id="frmSeverity" required
-                                class="w-full h-10 sm:h-9 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-sm sm:text-xs focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition">
+                    <div class="efm-field">
+                        <label for="frmSeverity" class="efm-label">Mức độ xử lý *</label>
+                        <select id="frmSeverity" required class="efm-control">
                             <option value="software">Phần mềm / Reset</option>
                             <option value="cleaning">Vệ sinh / Bảo dưỡng</option>
                             <option value="hardware">Thay thế linh kiện</option>
@@ -329,72 +330,58 @@
                     </div>
                 </div>
 
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                        <label for="frmCategory" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Dòng thiết bị</label>
-                        <select id="frmCategory"
-                                class="w-full h-10 sm:h-9 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-sm sm:text-xs focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition">
+                <div class="efm-grid-3">
+                    <div class="efm-field">
+                        <label for="frmCategory" class="efm-label">Dòng thiết bị</label>
+                        <select id="frmCategory" class="efm-control">
                             {% for cat in categories %}
                             <option value="{{ cat }}">{{ cat }}</option>
                             {% endfor %}
                         </select>
                     </div>
 
-                    <div class="sm:col-span-2">
-                        <label for="frmModels" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Các model máy áp dụng</label>
-                        <input type="text" id="frmModels" autocomplete="off" placeholder="VD: L3110, L3210, L3250, L8050, L18050..."
-                               class="w-full h-10 sm:h-9 px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm sm:text-xs focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition">
+                    <div class="efm-field efm-span-2">
+                        <label for="frmModels" class="efm-label">Các model máy áp dụng</label>
+                        <input type="text" id="frmModels" autocomplete="off" placeholder="VD: L3110, L3210, L3250, L8050, L18050..." class="efm-control">
                     </div>
                 </div>
 
-                <div>
-                    <label for="frmTitle" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Tên lỗi / Tóm tắt ngắn *</label>
-                    <input type="text" id="frmTitle" required placeholder="VD: Tràn bộ đếm mực thải (Waste Ink Counter Full)"
-                           class="w-full h-10 sm:h-9 px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm sm:text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition">
+                <div class="efm-field">
+                    <label for="frmTitle" class="efm-label">Tên lỗi / Tóm tắt ngắn *</label>
+                    <input type="text" id="frmTitle" required placeholder="VD: Tràn bộ đếm mực thải (Waste Ink Counter Full)" class="efm-control efm-strong">
                 </div>
 
-                <div>
-                    <label for="frmSymptoms" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Triệu chứng / Đèn báo / Màn hình</label>
-                    <textarea id="frmSymptoms" rows="2" placeholder="Mô tả hiện tượng đèn nháy hoặc thông báo trên màn hình máy tính..."
-                              class="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm sm:text-xs resize-y focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition"></textarea>
+                <div class="efm-field">
+                    <label for="frmSymptoms" class="efm-label">Triệu chứng / Đèn báo / Màn hình</label>
+                    <textarea id="frmSymptoms" rows="2" placeholder="Mô tả hiện tượng đèn nháy hoặc thông báo trên màn hình máy tính..." class="efm-control efm-textarea"></textarea>
                 </div>
 
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                        <label for="frmCauses" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Nguyên nhân (mỗi dòng 1 ý)</label>
-                        <textarea id="frmCauses" rows="4" placeholder="Dòng 1: Nguyên nhân 1&#10;Dòng 2: Nguyên nhân 2"
-                                  class="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm sm:text-xs resize-y focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition"></textarea>
+                <div class="efm-grid-2">
+                    <div class="efm-field">
+                        <label for="frmCauses" class="efm-label">Nguyên nhân (mỗi dòng 1 ý)</label>
+                        <textarea id="frmCauses" rows="4" placeholder="Dòng 1: Nguyên nhân 1&#10;Dòng 2: Nguyên nhân 2" class="efm-control efm-textarea"></textarea>
                     </div>
 
-                    <div>
-                        <label for="frmSteps" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Các bước xử lý (mỗi dòng 1 bước)</label>
-                        <textarea id="frmSteps" rows="4" placeholder="Bước 1: ...&#10;Bước 2: ..."
-                                  class="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm sm:text-xs resize-y focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition"></textarea>
+                    <div class="efm-field">
+                        <label for="frmSteps" class="efm-label">Các bước xử lý (mỗi dòng 1 bước)</label>
+                        <textarea id="frmSteps" rows="4" placeholder="Bước 1: ...&#10;Bước 2: ..." class="efm-control efm-textarea"></textarea>
                     </div>
                 </div>
 
-                <div>
-                    <label for="frmParts" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Linh kiện / Vật tư kho / Phần mềm cần dùng</label>
-                    <input type="text" id="frmParts" placeholder="VD: Đầu phun Epson / Cáp FFC / Phần mềm Adjustment Program"
-                           class="w-full h-10 sm:h-9 px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm sm:text-xs focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition">
+                <div class="efm-field">
+                    <label for="frmParts" class="efm-label">Linh kiện / Vật tư kho / Phần mềm cần dùng</label>
+                    <input type="text" id="frmParts" placeholder="VD: Đầu phun Epson / Cáp FFC / Phần mềm Adjustment Program" class="efm-control">
                 </div>
 
-                <div>
-                    <label for="frmZalo" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
-                        Mẫu tin nhắn Zalo gửi khách (để trống nếu muốn hệ thống tự tạo mẫu chuẩn)
-                    </label>
-                    <textarea id="frmZalo" rows="3" placeholder="Dạ chào anh/chị, máy in báo lỗi..."
-                              class="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm sm:text-xs resize-y focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500 transition"></textarea>
+                <div class="efm-field">
+                    <label for="frmZalo" class="efm-label">Mẫu tin nhắn Zalo gửi khách (để trống nếu muốn hệ thống tự tạo mẫu chuẩn)</label>
+                    <textarea id="frmZalo" rows="3" placeholder="Dạ chào anh/chị, máy in báo lỗi..." class="efm-control efm-textarea"></textarea>
                 </div>
             </div>
 
-            <div class="shrink-0 px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-end gap-2.5">
-                <button type="button" onclick="closeErrorFormModal()"
-                        class="px-4 min-h-[40px] py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition cursor-pointer">
-                    Hủy
-                </button>
-                <button type="submit" id="btnSubmitErrorForm"
-                        class="inline-flex items-center justify-center gap-1.5 px-4 min-h-[40px] py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold shadow-sm transition cursor-pointer disabled:opacity-60">
+            <div class="efm-footer">
+                <button type="button" onclick="closeErrorFormModal()" class="efm-btn efm-btn-cancel">Hủy</button>
+                <button type="submit" id="btnSubmitErrorForm" class="efm-btn efm-btn-submit">
                     <i class="fa-solid fa-floppy-disk"></i>
                     <span>Lưu Mã Lỗi</span>
                 </button>

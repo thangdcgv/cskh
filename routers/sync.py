@@ -1,7 +1,9 @@
 import asyncio
+import json
 import logging
+import re
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from database import supabase
@@ -26,7 +28,22 @@ MAX_CANCEL_RATIO = 0.3
 UPDATE_CHUNK_SIZE = 100
 
 # Khóa chống chạy đối soát trùng lặp đồng thời trên cùng một quy trình
+SUPABASE_PAGE_SIZE = 1000
+CLEANING_FAILED_STATES = ARCHIVED_STATES | {"failed"}
+CLEANING_INCOMPLETE_PHRASES = (
+    "chua hoan thanh",
+    "khong hoan thanh",
+    "cho hoan thanh",
+    "chua hoan tat",
+    "chua xong",
+    "khong xong",
+)
+CLEANING_FAILED_PHRASES = ("that bai", "da huy", "huy don")
+CLEANING_DONE_PHRASES = ("hoan thanh", "hoan tat", "da xong", "da don xong")
+
+# Khóa chống chạy đối soát trùng lặp đồng thời trên cùng một quy trình
 _reconcile_locks: Dict[str, asyncio.Lock] = {app: asyncio.Lock() for app in VALID_APPS}
+_cleaning_lock = asyncio.Lock()
 
 
 def _is_recent(ts, now: datetime) -> bool:
@@ -130,17 +147,26 @@ async def _reconcile_core(app_name: str) -> dict:
             if code_in_name:
                 alive_code_to_job_id[str(code_in_name).strip().lower()] = job_id
 
-        # 2. Lấy phiếu đang hoạt động dưới App
-        def _fetch_active_tickets():
-            return (
-                supabase.table("repairs")
-                .select("id, code, status, base_job_id, storage_job_id, delivery_job_id, current_process, updated_at")
-                .not_.in_("status", INACTIVE_STATUSES)
-                .execute()
-            )
+        # 2. Lấy toàn bộ phiếu đang hoạt động (phân trang tránh Supabase cắt ngầm ở 1.000 dòng)
+        def _fetch_active_tickets() -> List[dict]:
+            rows: List[dict] = []
+            offset = 0
+            while True:
+                batch = (
+                    supabase.table("repairs")
+                    .select("id, code, status, base_job_id, storage_job_id, delivery_job_id, current_process, updated_at")
+                    .not_.in_("status", INACTIVE_STATUSES)
+                    .order("id")
+                    .range(offset, offset + SUPABASE_PAGE_SIZE - 1)
+                    .execute()
+                ).data or []
+                rows.extend(batch)
+                if len(batch) < SUPABASE_PAGE_SIZE:
+                    break
+                offset += SUPABASE_PAGE_SIZE
+            return rows
 
-        db_res = await asyncio.to_thread(_fetch_active_tickets)
-        db_tickets = db_res.data or []
+        db_tickets = await asyncio.to_thread(_fetch_active_tickets)
 
         if not db_tickets:
             return {
@@ -157,6 +183,7 @@ async def _reconcile_core(app_name: str) -> dict:
 
         checked = 0
         skipped_recent = 0
+        skipped_manual = 0
         relinked_count = 0
         missing: List[dict] = []
 
@@ -189,6 +216,12 @@ async def _reconcile_core(app_name: str) -> dict:
                     relinked_count += 1
                 except Exception as relink_err:
                     logger.warning(f"Không thể cập nhật lại {job_col} cho phiếu {ticket.get('code')}: {relink_err}")
+                continue
+
+            # Phiếu tạo tay nội bộ (MANUAL-...) không tồn tại trên Base -> không được tự hủy nhầm
+            # (đặt sau bước alive_code_to_job_id để vẫn tự relink nếu Base đã có job trùng mã)
+            if app_name == "repair" and target_job_id.upper().startswith("MANUAL-"):
+                skipped_manual += 1
                 continue
 
             # Phiếu vừa được webhook cập nhật -> có thể Base chưa kịp đồng bộ danh sách, bỏ qua
@@ -273,6 +306,7 @@ async def _reconcile_core(app_name: str) -> dict:
             "app_name": app_name,
             "checked_total": checked,
             "skipped_recent": skipped_recent,
+            "skipped_manual": skipped_manual,
             "relinked_count": relinked_count,
             "cleaned_count": cleaned_count,
             "message": f"Đối soát [{app_name}] thành công. Đã làm sạch {cleaned_count} phiếu rác.",
@@ -297,117 +331,329 @@ async def reconcile_tickets(app_name: str = "repair"):
         )
 
 #BỔ SUNG NGÀY 11/12
+def _extract_job_wf_id(job_obj: dict) -> str:
+    if not isinstance(job_obj, dict):
+        return ""
+    wf_obj = job_obj.get("workflow") if isinstance(job_obj.get("workflow"), dict) else {}
+    return str(
+        job_obj.get("_verified_workflow_id")
+        or job_obj.get("workflow_id")
+        or job_obj.get("wf_id")
+        or wf_obj.get("id")
+        or job_obj.get("container_id")
+        or ""
+    ).strip()
+
+
+def _merge_base_job_detail(job: dict, detail: Optional[dict], merge_fn) -> dict:
+    """Ưu tiên dữ liệu thực mới nhất từ /job/get, không để chuỗi rỗng ghi đè giá trị hợp lệ."""
+    if not isinstance(detail, dict):
+        return dict(job)
+    merged = merge_fn(job, detail)
+    fetched_wf_id = _extract_job_wf_id(detail)
+    if fetched_wf_id:
+        merged["_verified_workflow_id"] = fetched_wf_id
+    if isinstance(detail.get("stage"), dict):
+        merged["stage"] = detail["stage"]
+    if detail.get("status") is not None and str(detail.get("status")).strip() != "":
+        merged["status"] = detail["status"]
+    if detail.get("state") is not None and str(detail.get("state")).strip() != "":
+        merged["state"] = detail["state"]
+    if detail.get("is_archive") is not None:
+        merged["is_archive"] = detail["is_archive"]
+    return merged
+
+
+def _extract_safe_custom_fields(full_job: dict, extract_form_fn, merge_fn) -> dict:
+    raw_cf = full_job.get("custom_fields")
+    if isinstance(raw_cf, str) and raw_cf.strip().startswith("{"):
+        try:
+            raw_cf = json.loads(raw_cf)
+        except Exception:
+            raw_cf = {}
+    return merge_fn(
+        extract_form_fn(full_job),
+        raw_cf if isinstance(raw_cf, dict) else {},
+    )
+
+
+def _is_cleaning_job_archived_or_failed(job_obj: dict, norm_vn_fn) -> bool:
+    is_archive = str(job_obj.get("is_archive") or "0").strip().lower()
+    state = str(job_obj.get("state") or "").strip().lower()
+    job_status = str(job_obj.get("status") or "").strip().lower()
+    stage_obj = job_obj.get("stage") if isinstance(job_obj.get("stage"), dict) else {}
+    metatype = str(
+        stage_obj["metatype"]
+        if "metatype" in stage_obj and stage_obj.get("metatype") is not None
+        else (job_obj.get("metatype") or "")
+    ).strip().lower()
+    stage_norm = norm_vn_fn(str(stage_obj.get("name") or job_obj.get("stage_name") or "").strip())
+
+    return (
+        is_archive in {"1", "true"}
+        or state in CLEANING_FAILED_STATES
+        or metatype in {"failed", "cancelled"}
+        or job_status in {"failed", "cancelled"}
+        or any(neg in stage_norm for neg in CLEANING_FAILED_PHRASES)
+    )
+
+
+def _is_cleaning_job_explicitly_not_done(job_obj: dict, norm_vn_fn) -> bool:
+    stage_obj = job_obj.get("stage") if isinstance(job_obj.get("stage"), dict) else {}
+    stage_norm = norm_vn_fn(str(stage_obj.get("name") or job_obj.get("stage_name") or "").strip())
+    if any(p in stage_norm for p in CLEANING_INCOMPLETE_PHRASES):
+        return True
+
+    state = str(job_obj.get("state") or "").strip().lower()
+    job_status = str(job_obj.get("status") or "").strip().lower()
+    metatype = str(
+        stage_obj["metatype"]
+        if "metatype" in stage_obj and stage_obj.get("metatype") is not None
+        else (job_obj.get("metatype") or "")
+    ).strip().lower()
+    finish_at = str(job_obj.get("finish_at") or "0").strip()
+
+    has_done_marker = (
+        metatype in {"done", "finished", "success"}
+        or state in {"done", "finished", "success"}
+        or job_status in {"done", "completed", "finished", "success"}
+        or any(k in stage_norm for k in CLEANING_DONE_PHRASES)
+        or bool(re.search(r"\bdone\b", stage_norm))
+    )
+    return (
+        state == "active"
+        and finish_at in {"", "0", "none", "null"}
+        and not has_done_marker
+    )
+
+
+def _fetch_all_refurbished_job_ids() -> set:
+    """Phân trang lấy đầy đủ base_job_ids (tương thích cả cột text[] lẫn jsonb, không kẹt trần 1.000 dòng)."""
+    ids: set = set()
+    offset = 0
+    while True:
+        rows = (
+            supabase.table("refurbished_machines")
+            .select("base_job_ids")
+            .order("id")
+            .range(offset, offset + SUPABASE_PAGE_SIZE - 1)
+            .execute()
+        ).data or []
+        for row in rows:
+            for jid in (row.get("base_job_ids") or []):
+                s = str(jid).strip()
+                if s:
+                    ids.add(s)
+        if len(rows) < SUPABASE_PAGE_SIZE:
+            break
+        offset += SUPABASE_PAGE_SIZE
+    return ids
+
+
 @router.post("/cleaning-completed", dependencies=[Depends(get_current_user)])
 async def sync_cleaning_completed_jobs(limit: int = 20):
-    """Kéo bù N thẻ gần nhất (10 / 20 / 50) đã Hoàn thành trên Base Workflow 19844 về bảng refurbished_machines."""
-    from routers.webhook import _extract_form_custom_fields, _norm_vn_text, sync_base_cleaning_job_to_refurbished
-
-    safe_limit = max(5, min(100, int(limit or 20)))
-    base_jobs = await base_client.fetch_jobs("cleaning", max_items=safe_limit)
-    if base_jobs is None:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Không thể kết nối Base API (cleaning - 19844) để lấy danh sách máy đã dọn.",
-        )
-
-    # 1. Lấy danh sách base_job_ids đã có trong DB để bỏ qua, không gọi lại /job/get
-    existing_res = await asyncio.to_thread(
-        lambda: supabase.table("refurbished_machines").select("base_job_ids").execute()
+    """Kéo bù N thẻ gần nhất (5 - 100) đã Hoàn thành trên Base Workflow #19844 về bảng refurbished_machines."""
+    from routers.webhook import (
+        _extract_form_custom_fields,
+        _merge_non_empty,
+        _norm_vn_text,
+        sync_base_cleaning_job_to_refurbished,
     )
-    already_synced_ids = {
-        str(jid).strip()
-        for row in (existing_res.data or [])
-        for jid in (row.get("base_job_ids") or [])
-        if str(jid).strip()
-    }
 
-    # 2. Lọc sơ bộ: chỉ giữ thẻ chưa đồng bộ và có dấu hiệu đã hoàn thành
-    pending_jobs: List[dict] = []
-    skipped_existing = 0
-    ignored_count = 0
-
-    for job in base_jobs:
-        is_archive = str(job.get("is_archive") or "0").strip().lower()
-        state = str(job.get("state") or "").strip().lower()
-        if is_archive in {"1", "true"} or state in ARCHIVED_STATES:
-            ignored_count += 1
-            continue
-
-        job_id = str(job.get("id") or "").strip()
-        if not job_id:
-            ignored_count += 1
-            continue
-
-        if job_id in already_synced_ids:
-            skipped_existing += 1
-            continue
-
-        stage_obj = job.get("stage") if isinstance(job.get("stage"), dict) else {}
-        stage_name = str(stage_obj.get("name") or job.get("stage_name") or "").strip()
-        stage_norm = _norm_vn_text(stage_name)
-        metatype = str(stage_obj.get("metatype") or job.get("metatype") or "").strip().lower()
-        finish_at = str(job.get("finish_at") or "0").strip()
-
-        is_explicitly_not_done = (
-            state == "active"
-            and finish_at in {"", "0", "none", "null"}
-            and metatype not in {"done", "finished", "success"}
-            and not any(k in stage_norm for k in ("hoan thanh", "hoan tat", "done"))
-        )
-        if is_explicitly_not_done:
-            ignored_count += 1
-            continue
-
-        pending_jobs.append(job)
-
-    # 3. Chỉ gọi /job/get cho các thẻ mới hoàn thành chưa có trong DB
-    synced_count = 0
-    sem = asyncio.Semaphore(5)
-
-    async def _enrich_and_sync(job: dict) -> dict:
-        job_id = str(job.get("id") or "").strip()
-        async with sem:
-            detail = await base_client.fetch_job_detail(job_id, preferred_apps=["cleaning"])
-        full_job = {**(detail if isinstance(detail, dict) else {}), **job}
-        if isinstance(detail, dict) and isinstance(detail.get("stage"), dict):
-            full_job["stage"] = detail["stage"]
-
-        stage_obj = full_job.get("stage") if isinstance(full_job.get("stage"), dict) else {}
-        stage_name = str(stage_obj.get("name") or full_job.get("stage_name") or "").strip()
-        metatype = str(stage_obj.get("metatype") or full_job.get("metatype") or "").strip().lower()
-        state = str(full_job.get("state") or "").strip().lower()
-        task_name = str(full_job.get("name") or full_job.get("title") or "").strip()
-
-        cf_data = {
-            **_extract_form_custom_fields(full_job),
-            **(full_job.get("custom_fields") if isinstance(full_job.get("custom_fields"), dict) else {}),
+    if _cleaning_lock.locked():
+        return {
+            "status": "skipped",
+            "synced_count": 0,
+            "message": "Tiến trình đồng bộ quy trình Dọn máy đang chạy, bỏ qua lượt gọi trùng.",
         }
 
-        return await sync_base_cleaning_job_to_refurbished(
-            payload=full_job,
-            job_data=full_job,
-            job_id=job_id,
-            task_name=task_name,
-            stage_name=stage_name,
-            metatype=metatype,
-            state=state,
-            custom_fields_data=cf_data,
-        )
+    async with _cleaning_lock:
+        try:
+            token, wf_id = await base_client.get_token_and_wf("cleaning")
+            if not token or not wf_id:
+                return {
+                    "status": "skipped",
+                    "synced_count": 0,
+                    "message": "Chưa cấu hình Token hoặc Workflow ID cho quy trình Dọn máy (cleaning).",
+                }
+            expected_wf_id = str(wf_id).strip()
 
-    if pending_jobs:
-        results = await asyncio.gather(*(_enrich_and_sync(j) for j in pending_jobs))
-        for res in results:
-            if res.get("status") == "success":
-                synced_count += 1
-            else:
-                ignored_count += 1
+            safe_limit = max(5, min(100, int(limit or 20)))
+            base_jobs = await base_client.fetch_jobs("cleaning", max_items=safe_limit)
+            if base_jobs is None:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Không thể kết nối Base API (cleaning) để lấy danh sách máy đã dọn.",
+                )
+
+            already_synced_ids = await asyncio.to_thread(_fetch_all_refurbished_job_ids)
+
+            pending_jobs: List[dict] = []
+            skipped_existing = 0
+            ignored_count = 0
+
+            for job in base_jobs:
+                job_id = str(job.get("id") or "").strip()
+                if not job_id:
+                    ignored_count += 1
+                    continue
+
+                if _is_cleaning_job_archived_or_failed(job, _norm_vn_text):
+                    ignored_count += 1
+                    continue
+
+                actual_list_wf_id = _extract_job_wf_id(job)
+                if actual_list_wf_id and actual_list_wf_id != expected_wf_id:
+                    logger.warning(
+                        f"⛔ [CLEANING-SYNC-BLOCKED] Job={job_id} thuộc WF='{actual_list_wf_id}', không phải '{expected_wf_id}'."
+                    )
+                    ignored_count += 1
+                    continue
+
+                if job_id in already_synced_ids:
+                    skipped_existing += 1
+                    continue
+
+                if _is_cleaning_job_explicitly_not_done(job, _norm_vn_text):
+                    ignored_count += 1
+                    continue
+
+                pending_jobs.append(job)
+
+            synced_count = 0
+            linked_count = 0
+            error_count = 0
+            sem = asyncio.Semaphore(5)
+
+            async def _enrich_and_sync(job: dict) -> dict:
+                job_id = str(job.get("id") or "").strip()
+                try:
+                    async with sem:
+                        detail = await base_client.fetch_job_detail(job_id, preferred_apps=["cleaning"])
+                    if not isinstance(detail, dict):
+                        logger.warning(
+                            f"⚠️ [CLEANING-SYNC] Không lấy được /job/get cho Job={job_id}, bỏ qua để thử lại lượt sau."
+                        )
+                        return {"status": "error", "job_id": job_id}
+
+                    full_job = _merge_base_job_detail(job, detail, _merge_non_empty)
+                    stage_obj = full_job.get("stage") if isinstance(full_job.get("stage"), dict) else {}
+                    stage_name = str(stage_obj.get("name") or full_job.get("stage_name") or "").strip()
+                    metatype = str(
+                        stage_obj["metatype"]
+                        if "metatype" in stage_obj and stage_obj.get("metatype") is not None
+                        else (full_job.get("metatype") or "")
+                    ).strip().lower()
+                    state = str(full_job.get("state") or "").strip().lower()
+                    task_name = str(full_job.get("name") or full_job.get("title") or "").strip()
+                    cf_data = _extract_safe_custom_fields(full_job, _extract_form_custom_fields, _merge_non_empty)
+
+                    return await sync_base_cleaning_job_to_refurbished(
+                        payload=full_job,
+                        job_data=full_job,
+                        job_id=job_id,
+                        task_name=task_name,
+                        stage_name=stage_name,
+                        metatype=metatype,
+                        state=state,
+                        custom_fields_data=cf_data,
+                        expected_workflow_id=expected_wf_id,
+                    )
+                except Exception as job_err:
+                    logger.warning(f"⚠️ [CLEANING-SYNC] Lỗi xử lý Job={job_id}: {job_err}")
+                    return {"status": "error", "job_id": job_id}
+
+            if pending_jobs:
+                results = await asyncio.gather(
+                    *[_enrich_and_sync(j) for j in pending_jobs],
+                    return_exceptions=True,
+                )
+                for res in results:
+                    if isinstance(res, Exception) or not isinstance(res, dict):
+                        error_count += 1
+                        continue
+                    st_res = res.get("status")
+                    if st_res == "success":
+                        synced_count += 1
+                    elif st_res == "linked":
+                        linked_count += 1
+                    elif st_res == "error":
+                        error_count += 1
+                    else:
+                        ignored_count += 1
+
+            return {
+                "status": "success",
+                "limit": safe_limit,
+                "total_fetched": len(base_jobs),
+                "synced_count": synced_count,
+                "linked_count": linked_count,
+                "skipped_existing": skipped_existing,
+                "ignored_count": ignored_count,
+                "error_count": error_count,
+                "message": (
+                    f"Đã quét {len(base_jobs)} phiếu gần nhất: đồng bộ mới {synced_count} thẻ "
+                    f"(liên kết kho {linked_count}, bỏ qua {skipped_existing} đã có, lỗi {error_count})."
+                ),
+            }
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error(f"[Cleaning Sync Error] Lỗi đồng bộ máy đã dọn: {e}", exc_info=True)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Lỗi hệ thống khi đồng bộ máy đã dọn",
+            )
+
+
+@router.post("/cleaning-inventory", dependencies=[Depends(get_current_user)])
+async def sync_cleaning_jobs_to_inventory(limit: Optional[int] = None):
+    """
+    Quét bù các thẻ trên Base #19844 (kể cả tạo tay / import Excel) để liên kết ngược về
+    inventory_base_sync và nâng inventory_serials pending -> verified.
+    Dùng chung lõi với /api/inventory-admin/reconcile-base; `limit` (nếu có) chỉ giới hạn số thẻ quét.
+    Tuyệt đối KHÔNG đẩy sang refurbished_machines (Kanban).
+    """
+    from services.inventory_reconcile import (
+        MAX_SCAN_JOBS,
+        BaseScanError,
+        ReconcileBusy,
+        reconcile_inventory_with_base,
+    )
+    from database import supabase_admin
+
+    max_jobs = max(10, min(MAX_SCAN_JOBS, int(limit))) if limit else MAX_SCAN_JOBS
+    try:
+        res = await reconcile_inventory_with_base(
+            supabase_admin, actor="Hệ thống", max_jobs=max_jobs
+        )
+    except ReconcileBusy:
+        return {
+            "status": "skipped",
+            "linked_count": 0,
+            "message": "Tiến trình đồng bộ quy trình Dọn máy đang chạy, bỏ qua lượt gọi trùng.",
+        }
+    except BaseScanError as exc:
+        if exc.unavailable:
+            return {"status": "skipped", "linked_count": 0, "message": str(exc)}
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+    except Exception as e:
+        logger.error(f"[Inventory Sync Error] Lỗi đối soát Base -> kho: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Lỗi hệ thống khi đối soát Base về kho",
+        )
 
     return {
         "status": "success",
-        "limit": safe_limit,
-        "total_fetched": len(base_jobs),
-        "synced_count": synced_count,
-        "skipped_existing": skipped_existing,
-        "ignored_count": ignored_count,
-        "message": f"Đã quét {len(base_jobs)} phiếu gần nhất: đồng bộ mới {synced_count} thẻ (bỏ qua {skipped_existing} thẻ đã có).",
+        "limit": max_jobs,
+        "total_fetched": res["scanned_jobs"],
+        "linked_count": res["matched_jobs"],
+        "skipped_existing": res["already_linked"],
+        "ignored_count": res["unmatched_serials"],
+        "error_count": res["failed_jobs"],
+        "message": (
+            f"Đã quét {res['scanned_jobs']} thẻ Base #19844: liên kết mới {res['matched_jobs']} thẻ "
+            f"({res['linked_serials']} serial kho; bỏ qua {res['already_linked']} đã có, lỗi {res['failed_jobs']})."
+        ),
     }

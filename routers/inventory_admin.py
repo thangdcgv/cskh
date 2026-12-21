@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlparse
 from pydantic import BaseModel, ConfigDict, Field
 import httpx
 import threading
@@ -29,6 +30,25 @@ except ImportError:
 from database import settings, supabase, supabase_admin
 from routers.auth import get_current_user, get_current_user_or_redirect
 from routers.permissions import can_access
+from services.base_client import base_client
+from services.inventory_reconcile import (
+    QUERY_CHUNK_SIZE,
+    UNASSIGNED_BATCH_LABEL,
+    WITHDRAW_CONFIRMATION,
+    BaseScanError,
+    ReconcileBusy,
+    WithdrawError,
+    chunked_in_select as _chunked_in_select,
+    claim_serials,
+    insert_sync_row as _insert_sync_row,
+    is_duplicate_err as _is_duplicate_err,
+    plan_batch_withdrawal,
+    preview_payload,
+    reconcile_inventory_with_base,
+    release_serials,
+    resolve_failed_reason,
+    withdraw_batch,
+)
 from templates_config import templates
 
 try:
@@ -125,8 +145,6 @@ class SyncBaseItemInput(BaseModel):
 
 class SyncBaseBatchRequest(BaseModel):
     items: List[SyncBaseItemInput] = Field(..., min_length=1, max_length=300)
-    # force = True: người dùng đã xác nhận muốn đẩy lại dù đơn đã đồng bộ trước đó.
-    force: bool = False
 
 
 class SyncPrecheckRequest(BaseModel):
@@ -134,11 +152,27 @@ class SyncPrecheckRequest(BaseModel):
     batch_code: Optional[str] = None
 
 
+class ReconcileBaseRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    batch_code: Optional[str] = Field(default=None, max_length=50)
+
+
+class WithdrawBatchRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    batch_code: str = Field(..., min_length=1, max_length=50)
+    confirmation: str = Field(..., max_length=30)
+    failed_reason_id: Optional[str] = Field(default=None, max_length=120)
+
+
 class ExportExcelRequest(BaseModel):
-    ids: Optional[List[str]] = None
+    ids: Optional[List[str]] = Field(default=None, max_length=500)
     status: Optional[str] = "pending"
     batch_code: Optional[str] = None
     created_by_name: Optional[str] = None
+    scan_source: Optional[str] = None
+    date_from: Optional[str] = None
+    date_to: Optional[str] = None
+    q: Optional[str] = None
     split_map: Dict[str, bool] = Field(default_factory=dict)
     counter_map: Dict[str, str] = Field(default_factory=dict)
     model_map: Dict[str, str] = Field(default_factory=dict)
@@ -146,11 +180,13 @@ class ExportExcelRequest(BaseModel):
 
 class BaseConfigUpdateRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
-    webhook_create_url: str = Field(..., min_length=10, max_length=1000)
+    # Để trống = giữ nguyên token/URL đã lưu (API GET /config không trả token về trình duyệt)
+    webhook_create_url: Optional[str] = Field(default=None, max_length=1000)
     workflow_id: int = Field(default=DEFAULT_WORKFLOW_ID, ge=1)
-    shared_secret: Optional[str] = Field(default="", max_length=255)
-    creator_username: Optional[str] = Field(default="", max_length=120)
-    username: Optional[str] = Field(default="", max_length=120)
+    shared_secret: Optional[str] = Field(default=None, max_length=255)
+    creator_username: Optional[str] = Field(default=None, max_length=120)
+    username: Optional[str] = Field(default=None, max_length=120)
+    failed_reason_id: Optional[str] = Field(default=None, max_length=120)
 
 
 # ==================== HELPERS ====================
@@ -176,9 +212,73 @@ def _is_admin_user(user: Optional[dict]) -> bool:
     if not user or not isinstance(user, dict):
         return False
     role = str(user.get("role") or "").strip().lower()
-    return role in {"admin", "super admin", "system admin"} or bool(
-        can_access("inventory_admin", user)
+    return role in {"admin", "super admin", "system admin"}
+
+
+def _require_inventory_user(user: dict = Depends(get_current_user)) -> dict:
+    allowed = (
+        _is_admin_user(user)
+        or can_access("inventory_scan", user)
+        or can_access("inventory_admin", user)
     )
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Bạn không có quyền truy cập phân hệ Quản lý Nhập Kho.",
+        )
+    return user
+
+
+def _require_inventory_admin_user(user: dict = Depends(get_current_user)) -> dict:
+    if not (_is_admin_user(user) or can_access("inventory_admin", user)):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chỉ tài khoản có quyền quản lý nhập kho mới được thực hiện thao tác này.",
+        )
+    return user
+
+
+def _validate_base_create_target(url_val: str) -> None:
+    if url_val.lower().startswith(("http://", "https://")):
+        parsed = urlparse(url_val)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https":
+            raise HTTPException(status_code=400, detail="Webhook URL bắt buộc dùng HTTPS.")
+        if not (host == "base.vn" or host.endswith(".base.vn")):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Host webhook '{host}' không thuộc miền base.vn.",
+            )
+
+
+def _sanitize_excel_cell(val: Any) -> Any:
+    if isinstance(val, str) and val and val[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + val
+    return val
+
+
+def _safe_search_token(raw: str) -> str:
+    return re.sub(r"[,%()*\\\"']", "", raw.strip())[:100]
+
+
+def _sort_key_dt(raw: Any) -> float:
+    if not raw:
+        return 0.0
+    try:
+        return _parse_vn_datetime(raw).timestamp()
+    except Exception:
+        return 0.0
+
+
+def _has_blocking_sync(existing_parts: Dict[str, dict], part_type: str) -> Optional[dict]:
+    if part_type in existing_parts:
+        return existing_parts[part_type]
+    if part_type in ("head", "body") and "full" in existing_parts:
+        return existing_parts["full"]
+    if part_type == "full":
+        return existing_parts.get("head") or existing_parts.get("body")
+    return None
+
 
 _user_base_cache: Dict[str, tuple[str, float]] = {}
 
@@ -212,10 +312,10 @@ def _resolve_user_base_username(user: Optional[dict]) -> str:
         res = q.limit(1).execute()
         if res.data:
             resolved = str(res.data[0].get("base_username") or "").strip().lstrip("@")
+        _user_base_cache[cache_key] = (resolved, now + 60.0)
     except Exception as exc:
         logger.warning(f"[INVENTORY-BASE] Không đọc được base_username từ quan_tri_vien: {exc}")
 
-    _user_base_cache[cache_key] = (resolved, now + 60.0)
     return resolved
 
 def _normalize_model_key(model_name: Optional[str]) -> str:
@@ -289,6 +389,11 @@ def _get_base_cleaning_config(force_refresh: bool = False) -> Dict[str, Any]:
             or os.getenv("BASE_CLEANING_USERNAME", "")
             or ""
         ).strip(),
+        "failed_reason_id": (
+            getattr(settings, "BASE_CLEANING_FAILED_REASON_ID", "")
+            or os.getenv("BASE_CLEANING_FAILED_REASON_ID", "")
+            or ""
+        ).strip(),
     }
     db_ok = False
     try:
@@ -304,6 +409,7 @@ def _get_base_cleaning_config(force_refresh: bool = False) -> Dict[str, Any]:
                     "base_cleaning_shared_secret",
                     "base_cleaning_creator_username",
                     "base_cleaning_username",
+                    "base_cleaning_failed_reason_id",
                 ],
             )
             .execute()
@@ -321,6 +427,8 @@ def _get_base_cleaning_config(force_refresh: bool = False) -> Dict[str, Any]:
                 cfg["creator_username"] = v
             elif k == "base_cleaning_username" and v:
                 cfg["username"] = v
+            elif k == "base_cleaning_failed_reason_id" and v:
+                cfg["failed_reason_id"] = v
         db_ok = True
     except Exception as exc:
         logger.warning(f"Không đọc được cấu hình Base từ system_settings: {exc}")
@@ -394,7 +502,6 @@ def _get_fallback_workflow_v1_tokens() -> List[tuple[str, str]]:
         "BASE_STORAGE_TOKEN",
         "BASE_DELIVERY_TOKEN",
         "BASE_WARRANTY_TOKEN",
-        "BASE_TABLE_TOKEN",
     ]
     for ek in env_keys:
         val = os.getenv(ek, "").strip()
@@ -514,12 +621,8 @@ def _post_to_base_webhook(
             return temp_client.post(endpoint, data=form_data, headers={"Accept": "application/json"})
 
     def _send_safe(endpoint: str, form_data: Dict[str, Any]) -> httpx.Response:
-        try:
-            return _post_once(ca_bundle, endpoint, form_data)
-        except httpx.ConnectError as conn_err:
-            if "CERTIFICATE_VERIFY_FAILED" in str(conn_err):
-                return _post_once(False, endpoint, form_data)
-            raise
+        # Không tắt xác thực TLS để tránh lộ Access Token qua kết nối không an toàn
+        return _post_once(ca_bundle, endpoint, form_data)
 
     def _parse_resp(resp: httpx.Response) -> Dict[str, Any]:
         status_code = resp.status_code
@@ -612,42 +715,6 @@ def _post_to_base_webhook(
         logger.error(f"❌ [INVENTORY-BASE] Exception khi gọi Base API: {err_detail}", exc_info=True)
         return {"ok": False, "status_code": 0, "error": err_detail}
 
-def _insert_sync_row(db: Any, row: Dict[str, Any], max_attempts: int = 12) -> Optional[Dict[str, Any]]:
-    """Insert vào inventory_base_sync, tự bỏ các cột mà bảng chưa có (PGRST204).
-
-    Supabase trả PGRST204 "Could not find the '<col>' column ... in the schema cache" khi
-    schema thật thiếu cột. Thay vì làm sập cả request (thẻ đã tạo trên Base), ta bỏ cột đó
-    và thử lại, nhờ vậy vẫn lưu được bản ghi tối thiểu.
-    """
-    payload = dict(row)
-    last_exc: Optional[Exception] = None
-
-    for _ in range(max_attempts):
-        try:
-            res = db.table(TABLE_SYNC).insert(payload).execute()
-            return res.data[0] if res.data else None
-        except Exception as exc:
-            last_exc = exc
-            msg = str(exc)
-            missing = re.search(r"Could not find the '([^']+)' column", msg)
-            col = missing.group(1) if missing else None
-            if col and col in payload:
-                payload.pop(col, None)
-                logger.warning(
-                    f"[INVENTORY-BASE] Bảng {TABLE_SYNC} thiếu cột '{col}', bỏ cột này và ghi lại."
-                )
-                continue
-            if "PGRST205" in msg or "Could not find the table" in msg:
-                raise RuntimeError(
-                    f"Bảng public.{TABLE_SYNC} chưa tồn tại. Hãy chạy schema_inventory_tables.sql trên Supabase."
-                ) from exc
-            raise
-
-    raise RuntimeError(
-        f"Không ghi được {TABLE_SYNC} sau {max_attempts} lần thử: {last_exc}"
-    )
-
-
 def _extract_base_job_id(resp_data: Any) -> Optional[str]:
     if not isinstance(resp_data, dict):
         return None
@@ -695,6 +762,9 @@ async def inventory_admin_page(
     cfg = await asyncio.to_thread(_get_base_cleaning_config)
     create_target = await asyncio.to_thread(_resolve_base_create_target, cfg)
     user_base_username = await asyncio.to_thread(_resolve_user_base_username, user)
+    can_manage = await asyncio.to_thread(
+        lambda: _is_admin_user(user) or bool(can_access("inventory_admin", user))
+    )
     default_creator = str(cfg.get("creator_username") or cfg.get("username") or "").strip().lstrip("@")
     effective_creator = user_base_username or default_creator
     effective_assignee = str(cfg.get("username") or effective_creator).strip().lstrip("@")
@@ -707,6 +777,7 @@ async def inventory_admin_page(
             "active_page": "inventory_manage",
             "actor_name": _get_actor_name(user),
             "is_admin": _is_admin_user(user),
+            "can_manage": can_manage,
             "base_workflow_id": cfg.get("workflow_id", DEFAULT_WORKFLOW_ID),
             "has_base_create_url": bool(create_target),
             "user_base_username": user_base_username,
@@ -720,7 +791,7 @@ async def inventory_admin_page(
 
 # ==================== API: DANH MỤC MODEL & CONFIG ====================
 @router.get("/printers")
-async def get_printer_catalog(user: dict = Depends(get_current_user)):
+async def get_printer_catalog(user: dict = Depends(_require_inventory_user)):
     def _fetch():
         now = time.time()
         if _printers_cache["expires_at"] > now and _printers_cache["data"]:
@@ -753,12 +824,13 @@ async def get_printer_catalog(user: dict = Depends(get_current_user)):
 
 
 @router.get("/config")
-async def get_base_config(user: dict = Depends(get_current_user)):
+async def get_base_config(user: dict = Depends(_require_inventory_user)):
     cfg = await asyncio.to_thread(_get_base_cleaning_config)
-    raw_url = await asyncio.to_thread(_resolve_base_create_target, cfg)
+    own_url = str(cfg.get("webhook_create_url") or "").strip()
+    raw_url = own_url or await asyncio.to_thread(_resolve_base_create_target, cfg)
     masked = ""
     if raw_url:
-        masked = raw_url[:46] + "..." + raw_url[-10:] if len(raw_url) > 60 else raw_url
+        masked = raw_url[:24] + "..." + raw_url[-6:] if len(raw_url) > 36 else "***"
     user_base_username = await asyncio.to_thread(_resolve_user_base_username, user)
     effective_user = (
         user_base_username
@@ -769,10 +841,13 @@ async def get_base_config(user: dict = Depends(get_current_user)):
         "workflow_id": cfg.get("workflow_id", DEFAULT_WORKFLOW_ID),
         "has_create_url": bool(raw_url),
         "masked_create_url": masked,
-        "webhook_create_url": raw_url if _is_admin_user(user) else "",
+        # Không trả token/URL plaintext qua API, tránh lộ khóa khi trình duyệt lưu cache hoặc qua XSS
+        "webhook_create_url": "",
+        "using_fallback_token": bool(raw_url and not own_url),
         "has_shared_secret": bool(cfg.get("shared_secret")),
         "creator_username": cfg.get("creator_username") or "",
         "username": cfg.get("username") or "",
+        "failed_reason_id": cfg.get("failed_reason_id") or "",
         "effective_username": effective_user,
         "has_base_username": bool(effective_user),
     }
@@ -781,39 +856,63 @@ async def get_base_config(user: dict = Depends(get_current_user)):
 @router.post("/config/base-url")
 async def update_base_config(
     body: BaseConfigUpdateRequest,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(_require_inventory_user),
 ):
     if not _is_admin_user(user):
         raise HTTPException(status_code=403, detail="Chỉ Quản trị viên mới có quyền cập nhật URL Base.")
 
-    url_val = body.webhook_create_url.strip()
-    if not url_val:
-        raise HTTPException(status_code=400, detail="Vui lòng nhập Access Token hoặc URL API của Base.vn")
+    url_val = (body.webhook_create_url or "").strip()
+    if url_val:
+        if len(url_val) < 10:
+            raise HTTPException(status_code=400, detail="Access Token hoặc URL API của Base.vn quá ngắn.")
+        _validate_base_create_target(url_val)
+    else:
+        cfg_now = await asyncio.to_thread(_get_base_cleaning_config, True)
+        if not await asyncio.to_thread(_resolve_base_create_target, cfg_now):
+            raise HTTPException(status_code=400, detail="Vui lòng nhập Access Token hoặc URL API của Base.vn")
 
     def _save():
         rows = [
-            {
-                "key": "base_cleaning_webhook_create_url",
-                "value": url_val,
-                "description": "URL API tạo nhiệm vụ mới trên Base Workflow DỌN MÁY Version 2 (19844)",
-            },
             {
                 "key": "base_cleaning_workflow_id",
                 "value": str(body.workflow_id),
                 "description": "ID quy trình DỌN MÁY Version 2 trên Base.vn",
             },
-            {
-                "key": "base_cleaning_creator_username",
-                "value": (body.creator_username or "").strip(),
-                "description": "Username Base của người tạo nhiệm vụ qua API (creator_username)",
-            },
-            {
-                "key": "base_cleaning_username",
-                "value": (body.username or "").strip(),
-                "description": "Username Base của người thực thi nhiệm vụ qua API (username)",
-            },
         ]
-        if body.shared_secret is not None:
+        if url_val:
+            rows.append(
+                {
+                    "key": "base_cleaning_webhook_create_url",
+                    "value": url_val,
+                    "description": "URL API tạo nhiệm vụ mới trên Base Workflow DỌN MÁY Version 2 (19844)",
+                }
+            )
+        if body.failed_reason_id is not None:
+            rows.append(
+                {
+                    "key": "base_cleaning_failed_reason_id",
+                    "value": body.failed_reason_id.strip(),
+                    "description": "ID lý do thất bại trên Base dùng khi thu hồi thẻ Dọn máy (job/fail)",
+                }
+            )
+        if body.creator_username is not None:
+            rows.append(
+                {
+                    "key": "base_cleaning_creator_username",
+                    "value": body.creator_username.strip().lstrip("@"),
+                    "description": "Username Base của người tạo nhiệm vụ qua API (creator_username)",
+                }
+            )
+        if body.username is not None:
+            rows.append(
+                {
+                    "key": "base_cleaning_username",
+                    "value": body.username.strip().lstrip("@"),
+                    "description": "Username Base của người thực thi nhiệm vụ qua API (username)",
+                }
+            )
+        # Chỉ ghi đè secret khi admin thực sự nhập giá trị mới (tránh xóa trắng secret cũ)
+        if body.shared_secret is not None and body.shared_secret.strip() != "":
             rows.append(
                 {
                     "key": "base_cleaning_shared_secret",
@@ -821,12 +920,15 @@ async def update_base_config(
                     "description": "Shared URL secret xác thực webhook từ Base.vn",
                 }
             )
-        upsert_res = _db().table("system_settings").upsert(rows, on_conflict="key").execute()
-        logger.info(f"[INVENTORY-BASE] upsert system_settings result: {getattr(upsert_res, 'data', None)}")
+        _db().table("system_settings").upsert(rows, on_conflict="key").execute()
+        logger.info(
+            f"[INVENTORY-BASE] Đã cập nhật {len(rows)} khóa cấu hình Base cleaning bởi {_get_actor_name(user)}"
+        )
         _working_token_cache["token"] = ""
         _working_token_cache["key_name"] = ""
         _working_token_cache["expires_at"] = 0.0
         _fallback_tokens_cache["expires_at"] = 0.0
+        base_client._cache = None
         refreshed = _get_base_cleaning_config(force_refresh=True)
         resolved_target = _resolve_base_create_target(refreshed)
         return refreshed, bool(resolved_target)
@@ -873,7 +975,7 @@ async def list_inventory_items(
     q: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=10, le=200),
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(_require_inventory_user),
 ):
     def _query():
         global _sync_table_has_synced_at
@@ -973,7 +1075,7 @@ async def list_inventory_items(
                 except ValueError:
                     pass
             if q and q.strip():
-                safe_q = re.sub(r"[,%()]", "", q.strip())
+                safe_q = _safe_search_token(q)
                 if safe_q:
                     query = query.or_(f"serial_number.ilike.%{safe_q}%,model_name.ilike.%{safe_q}%")
 
@@ -998,18 +1100,20 @@ async def list_inventory_items(
         sync_by_serial: Dict[str, List[Dict[str, Any]]] = {}
         if serial_ids:
             sync_cols = "serial_id, part_type, base_job_name, base_job_id, base_stage, is_base_done, counter_date, synced_at, synced_by"
+            min_cols = "serial_id, part_type, base_job_name, base_job_id, base_stage, is_base_done, counter_date"
             try:
                 if _sync_table_has_synced_at is False:
-                    s_res = db.table(TABLE_SYNC).select("serial_id, part_type, base_job_name, base_job_id, base_stage, is_base_done, counter_date").in_("serial_id", serial_ids).execute()
+                    sync_rows = _chunked_in_select(db, TABLE_SYNC, min_cols, "serial_id", serial_ids)
                 else:
                     try:
-                        s_res = db.table(TABLE_SYNC).select(sync_cols).in_("serial_id", serial_ids).order("synced_at", desc=False).execute()
+                        sync_rows = _chunked_in_select(db, TABLE_SYNC, sync_cols, "serial_id", serial_ids)
+                        sync_rows.sort(key=lambda r: _sort_key_dt(r.get("synced_at")))
                         _sync_table_has_synced_at = True
                     except Exception as sync_exc:
                         if any(k in str(sync_exc) for k in ("synced_at", "PGRST204", "42703")):
                             _sync_table_has_synced_at = False
-                        s_res = db.table(TABLE_SYNC).select("serial_id, part_type, base_job_name, base_job_id, base_stage, is_base_done, counter_date").in_("serial_id", serial_ids).execute()
-                for sr in s_res.data or []:
+                        sync_rows = _chunked_in_select(db, TABLE_SYNC, min_cols, "serial_id", serial_ids)
+                for sr in sync_rows:
                     sync_by_serial.setdefault(str(sr.get("serial_id")), []).append(sr)
             except Exception as exc:
                 logger.warning(f"Chưa truy vấn được {TABLE_SYNC}: {exc}")
@@ -1056,7 +1160,7 @@ async def list_inventory_items(
 async def update_single_inventory_item(
     item_id: str,
     body: UpdateSingleItemRequest,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(_require_inventory_user),
 ):
     actor = _get_actor_name(user)
 
@@ -1101,7 +1205,7 @@ async def update_single_inventory_item(
 @router.post("/bulk-update")
 async def bulk_update_inventory_items(
     body: BulkUpdateItemsRequest,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(_require_inventory_admin_user),
 ):
     actor = _get_actor_name(user)
 
@@ -1170,20 +1274,11 @@ def _load_sync_rows(db: Any, serial_ids: List[str]) -> Dict[str, List[Dict[str, 
         return out
     data: List[Dict[str, Any]] = []
     try:
-        data = (
-            db.table(TABLE_SYNC)
-            .select("*")
-            .in_("serial_id", serial_ids)
-            .order("synced_at", desc=True)
-            .execute()
-        ).data or []
-    except Exception:
-        # Bảng có thể chưa có cột synced_at → đọc không sắp xếp.
-        try:
-            data = db.table(TABLE_SYNC).select("*").in_("serial_id", serial_ids).execute().data or []
-        except Exception as exc:
-            logger.warning(f"[INVENTORY-BASE] Không đọc được {TABLE_SYNC}: {exc}")
-            return out
+        data = _chunked_in_select(db, TABLE_SYNC, "*", "serial_id", serial_ids)
+        data.sort(key=lambda r: _sort_key_dt(r.get("synced_at")), reverse=True)
+    except Exception as exc:
+        logger.warning(f"[INVENTORY-BASE] Không đọc được {TABLE_SYNC}: {exc}")
+        return out
     for r in data:
         out.setdefault(str(r.get("serial_id")), []).append(r)
     return out
@@ -1218,13 +1313,14 @@ def _summarize_sync(records: List[Dict[str, Any]]) -> Dict[str, Any]:
         "synced": True,
         "parts": parts,
         "synced_at": _fmt_sync_time(latest.get("synced_at")),
+        "synced_at_raw": latest.get("synced_at") or "",
         "synced_by": (latest.get("synced_by") or "").strip(),
         "cards": len(records),
     }
 
 
 @router.post("/sync-precheck")
-async def sync_precheck(body: SyncPrecheckRequest, user: dict = Depends(get_current_user)):
+async def sync_precheck(body: SyncPrecheckRequest, user: dict = Depends(_require_inventory_user)):
     """Kiểm tra trước khi đẩy: serial/lô nào đã đồng bộ Base rồi, ai đẩy, khi nào."""
 
     def _run() -> Dict[str, Any]:
@@ -1260,8 +1356,7 @@ async def sync_precheck(body: SyncPrecheckRequest, user: dict = Depends(get_curr
                     "serial_number": r.get("serial_number"),
                     "model_name": r.get("model_name"),
                     "status": r.get("status"),
-                    "status_verified": (r.get("status") or "").strip().lower() == "verified",
-                    "batch_code": bc,
+                    "status_verified": (r.get("status") or "").strip().lower() in {"verified", "completed"},                    "batch_code": bc,
                     **info,
                 }
             )
@@ -1269,12 +1364,14 @@ async def sync_precheck(body: SyncPrecheckRequest, user: dict = Depends(get_curr
             if bc:
                 st = batch_stats.setdefault(
                     bc,
-                    {"batch_code": bc, "total": 0, "synced": 0, "last_synced_at": "", "last_synced_by": ""},
+                    {"batch_code": bc, "total": 0, "synced": 0, "last_synced_at": "", "_last_ts": 0.0, "last_synced_by": ""},
                 )
                 st["total"] += 1
                 if info["synced"]:
                     st["synced"] += 1
-                    if not st["last_synced_at"] or (info.get("synced_at") or "") > st["last_synced_at"]:
+                    cur_ts = _sort_key_dt(info.get("synced_at_raw"))
+                    if cur_ts >= st["_last_ts"]:
+                        st["_last_ts"] = cur_ts
                         st["last_synced_at"] = info.get("synced_at") or ""
                         st["last_synced_by"] = info.get("synced_by") or ""
 
@@ -1298,7 +1395,7 @@ async def sync_precheck(body: SyncPrecheckRequest, user: dict = Depends(get_curr
 async def list_sync_batches(
     q: Optional[str] = Query(None),
     limit: int = Query(100, ge=1, le=500),
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(_require_inventory_user),
 ):
     """Danh sách lô đã đẩy Base: số thẻ, số máy, lần cuối, người đẩy."""
 
@@ -1323,7 +1420,7 @@ async def list_sync_batches(
         keyword = (q or "").strip().lower()
         buckets: Dict[str, Dict[str, Any]] = {}
         for r in res.data or []:
-            bc = str(r.get("batch_code") or "").strip() or "(không gán lô)"
+            bc = str(r.get("batch_code") or "").strip() or UNASSIGNED_BATCH_LABEL
             if keyword and keyword not in bc.lower() and keyword not in str(r.get("serial_number") or "").lower():
                 continue
             b = buckets.setdefault(
@@ -1333,33 +1430,35 @@ async def list_sync_batches(
                     "cards": 0,
                     "serials": set(),
                     "last_synced_at": "",
+                    "_last_ts": 0.0,
                     "last_synced_by": "",
                     "sample_jobs": [],
                 },
             )
             b["cards"] += 1
             b["serials"].add(str(r.get("serial_id")))
-            ts = _fmt_sync_time(r.get("synced_at"))
-            if ts and ts > (b["last_synced_at"] or ""):
-                b["last_synced_at"] = ts
+            raw_ts = r.get("synced_at")
+            cur_ts = _sort_key_dt(raw_ts)
+            if cur_ts >= b["_last_ts"] and raw_ts:
+                b["_last_ts"] = cur_ts
+                b["last_synced_at"] = _fmt_sync_time(raw_ts)
                 b["last_synced_by"] = (r.get("synced_by") or "").strip()
             if len(b["sample_jobs"]) < 3 and r.get("base_job_name"):
                 b["sample_jobs"].append(r["base_job_name"])
 
-        out = []
-        for b in buckets.values():
-            out.append(
-                {
-                    "batch_code": b["batch_code"],
-                    "cards": b["cards"],
-                    "serial_count": len(b["serials"]),
-                    "last_synced_at": b["last_synced_at"],
-                    "last_synced_by": b["last_synced_by"],
-                    "sample_jobs": b["sample_jobs"],
-                }
-            )
-        out.sort(key=lambda x: x["last_synced_at"], reverse=True)
-        return out[:limit]
+        sorted_buckets = sorted(buckets.values(), key=lambda x: x["_last_ts"], reverse=True)[:limit]
+        return [
+            {
+                "batch_code": b["batch_code"],
+                "cards": b["cards"],
+                "serial_count": len(b["serials"]),
+                "last_synced_at": b["last_synced_at"],
+                "last_synced_by": b["last_synced_by"],
+                "sample_jobs": b["sample_jobs"],
+                "withdrawable": b["batch_code"] != UNASSIGNED_BATCH_LABEL,
+            }
+            for b in sorted_buckets
+        ]
 
     data = await asyncio.to_thread(_run)
     return {"ok": True, "batches": data}
@@ -1369,7 +1468,7 @@ async def list_sync_batches(
 @router.post("/sync-base")
 async def sync_items_to_base(
     body: SyncBaseBatchRequest,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(_require_inventory_admin_user),
 ):
     actor = _get_actor_name(user)
     cfg = await asyncio.to_thread(_get_base_cleaning_config)
@@ -1399,30 +1498,53 @@ async def sync_items_to_base(
             ),
         )
 
+    # Khử trùng serial_id ngay trong cùng request
+    dedup_items: List[SyncBaseItemInput] = []
+    seen_req_ids: set[str] = set()
+    for it in body.items:
+        if it.serial_id not in seen_req_ids:
+            seen_req_ids.add(it.serial_id)
+            dedup_items.append(it)
+
+    if claim_serials(seen_req_ids):
+        raise HTTPException(
+            status_code=409,
+            detail="Có mã serial đang được đẩy/thu hồi ở phiên khác, vui lòng đợi xong rồi thử lại.",
+        )
+    base_linked: Dict[str, List[Dict[str, Any]]] = {}
+
     def _process_sync() -> Dict[str, Any]:
         db = _db()
-        serial_ids = [it.serial_id for it in body.items]
-        serial_res = (
-            db.table(TABLE_SERIALS)
-            .select("id, serial_number, model_name, printer_id, batch_code, status, created_at")
-            .in_("id", serial_ids)
-            .execute()
+        serial_ids = [it.serial_id for it in dedup_items]
+        serial_rows = _chunked_in_select(
+            db,
+            TABLE_SERIALS,
+            "id, serial_number, model_name, printer_id, batch_code, status, created_at",
+            "id",
+            serial_ids,
         )
-        serial_map = {str(r["id"]): r for r in (serial_res.data or [])}
+        serial_map = {str(r["id"]): r for r in serial_rows}
 
         existing_sync_map: Dict[str, Dict[str, Dict[str, Any]]] = {}
         try:
             try:
-                ex_res = (
-                    db.table(TABLE_SYNC)
-                    .select("serial_id, part_type, base_job_name, base_job_id, synced_at, synced_by")
-                    .in_("serial_id", serial_ids)
-                    .order("synced_at", desc=True)
-                    .execute()
+                ex_rows = _chunked_in_select(
+                    db,
+                    TABLE_SYNC,
+                    "serial_id, part_type, base_job_name, base_job_id, synced_at, synced_by",
+                    "serial_id",
+                    serial_ids,
                 )
+                ex_rows.sort(key=lambda r: _sort_key_dt(r.get("synced_at")), reverse=True)
             except Exception:
-                ex_res = db.table(TABLE_SYNC).select("serial_id, part_type, base_job_name, base_job_id").in_("serial_id", serial_ids).execute()
-            for er in ex_res.data or []:
+                ex_rows = _chunked_in_select(
+                    db,
+                    TABLE_SYNC,
+                    "serial_id, part_type, base_job_name, base_job_id",
+                    "serial_id",
+                    serial_ids,
+                )
+            for er in ex_rows:
                 sid = str(er.get("serial_id"))
                 pt = str(er.get("part_type"))
                 bucket = existing_sync_map.setdefault(sid, {})
@@ -1434,19 +1556,26 @@ async def sync_items_to_base(
                 detail=f"Bảng public.inventory_base_sync chưa được tạo trên Supabase: {exc}",
             )
 
-        force = bool(body.force)
         unique_rules: Dict[str, tuple[str, bool]] = {}
         item_plans: List[Dict[str, Any]] = []
         api_tasks: List[Dict[str, Any]] = []
 
         # Bước 1: Chuẩn bị dữ liệu từng máy và gom rule trùng lặp
-        for idx, item in enumerate(body.items):
+        for idx, item in enumerate(dedup_items):
             row = serial_map.get(item.serial_id)
             if not row:
                 item_plans.append({"idx": idx, "item": item, "invalid_error": "Không tìm thấy bản ghi trong inventory_serials."})
                 continue
 
             serial_num = str(row.get("serial_number") or "").strip()
+            if not serial_num:
+                item_plans.append({
+                    "idx": idx,
+                    "item": item,
+                    "serial_num": "",
+                    "invalid_error": "Thiếu số Serial. Không thể đẩy lên Base vì webhook không đối chiếu được.",
+                })
+                continue
             model_name = (item.model_name or row.get("model_name") or "").strip()
             if not model_name:
                 item_plans.append({
@@ -1454,6 +1583,22 @@ async def sync_items_to_base(
                     "item": item,
                     "serial_num": serial_num,
                     "invalid_error": "Thiếu tên Model máy. Vui lòng điền Model trước khi đẩy Base.",
+                })
+                continue
+
+            linked_jobs_for_item = base_linked.get(item.serial_id) or []
+            if any(j.get("status") == "error" for j in linked_jobs_for_item):
+                failed_ids = ", ".join(
+                    str(j.get("job_id") or "") for j in linked_jobs_for_item if j.get("status") == "error"
+                )
+                item_plans.append({
+                    "idx": idx,
+                    "item": item,
+                    "serial_num": serial_num,
+                    "invalid_error": (
+                        f"Đã thấy thẻ trùng trên Base ({failed_ids}) nhưng chưa ghi được liên kết vào App; "
+                        "tạm dừng đẩy để tránh tạo thẻ trùng."
+                    ),
                 })
                 continue
 
@@ -1480,10 +1625,8 @@ async def sync_items_to_base(
             item_api_tasks: List[Dict[str, Any]] = []
 
             for part_type, job_name in parts_to_create:
-                prev = existing_parts.get(part_type) or (
-                    next(iter(existing_parts.values())) if existing_parts else None
-                )
-                if prev and not force:
+                prev = _has_blocking_sync(existing_parts, part_type)
+                if prev:
                     already_parts.append({
                         "part_type": part_type,
                         "label": PART_TYPE_LABELS.get(part_type, part_type),
@@ -1629,16 +1772,21 @@ async def sync_items_to_base(
                     "skipped": False,
                 })
 
+            cur_status = str(row.get("status") or "").strip().lower()
+            can_promote_to_verified = cur_status == "pending"
+
             if item_ok and created_any:
                 success_count += 1
                 if item.printer_id is not None or item.batch_code is not None or (row.get("model_name") or "").strip() != model_name:
-                    serial_patch: Dict[str, Any] = {"status": "verified", "model_name": model_name}
+                    serial_patch: Dict[str, Any] = {"model_name": model_name}
+                    if can_promote_to_verified:
+                        serial_patch["status"] = "verified"
                     if item.printer_id is not None:
                         serial_patch["printer_id"] = item.printer_id
                     if item.batch_code is not None:
                         serial_patch["batch_code"] = item.batch_code.strip() or None
                     serials_with_custom_patch.append((item.serial_id, serial_patch))
-                else:
+                elif can_promote_to_verified:
                     serials_to_verify_only.append(item.serial_id)
 
                 results.append({
@@ -1651,17 +1799,24 @@ async def sync_items_to_base(
                 })
             elif item_ok:
                 skipped_count += 1
-                if (row.get("status") or "").strip() != "verified":
+                if can_promote_to_verified:
                     serials_to_verify_only.append(item.serial_id)
+                found_jobs = base_linked.get(item.serial_id) or []
+                matched_on_base = any(j.get("status") == "linked" for j in found_jobs)
                 results.append({
                     "serial_id": item.serial_id,
                     "serial_number": serial_num,
                     "ok": True,
                     "skipped": True,
                     "already_synced": True,
+                    "base_matched": matched_on_base,
                     "cards": created_cards,
                     "already_parts": already_parts,
-                    "message": "Đơn đã được đồng bộ Base trước đó, bỏ qua để tránh tạo thẻ trùng.",
+                    "message": (
+                        "Thẻ đã tồn tại sẵn trên Base và vừa được đồng bộ vào App, không tạo thẻ mới."
+                        if matched_on_base
+                        else "Đơn đã được đồng bộ Base trước đó, bỏ qua để tránh tạo thẻ trùng."
+                    ),
                     "warnings": [],
                 })
             else:
@@ -1676,7 +1831,7 @@ async def sync_items_to_base(
                     "warnings": [],
                 })
 
-        # Bước 4: Bulk insert inventory_base_sync và bulk update inventory_serials
+        # Bước 4: Bulk insert/upsert inventory_base_sync (chống đụng 23505 với webhook bắn về sớm)
         db_warnings: List[str] = []
         if sync_rows_to_insert:
             try:
@@ -1686,10 +1841,23 @@ async def sync_items_to_base(
                     try:
                         _insert_sync_row(db, sr)
                     except Exception as exc:
-                        db_warnings.append(f"Đã tạo thẻ trên Base ({sr.get('serial_number')}) nhưng lỗi ghi DB: {exc}")
+                        bjid = sr.get("base_job_id")
+                        if bjid and _is_duplicate_err(exc):
+                            try:
+                                # Webhook đã chèn sẵn dòng tối thiểu -> cập nhật bù metadata (batch, job_name, synced_by)
+                                meta_upd = {
+                                    k: v for k, v in sr.items()
+                                    if k in ("base_job_name", "entry_date_prefix", "counter_date", "batch_code", "synced_by", "base_workflow_id", "raw_base_response")
+                                }
+                                db.table(TABLE_SYNC).update(meta_upd).eq("base_job_id", str(bjid)).execute()
+                            except Exception as upd_exc:
+                                logger.warning(f"[INVENTORY-BASE] Không cập nhật bù được job={bjid}: {upd_exc}")
+                        else:
+                            db_warnings.append(f"Đã tạo thẻ trên Base ({sr.get('serial_number')}) nhưng lỗi ghi DB: {exc}")
 
-        if serials_to_verify_only:
-            db.table(TABLE_SERIALS).update({"status": "verified"}).in_("id", serials_to_verify_only).execute()
+        for i in range(0, len(serials_to_verify_only), QUERY_CHUNK_SIZE):
+            chunk = serials_to_verify_only[i:i + QUERY_CHUNK_SIZE]
+            db.table(TABLE_SERIALS).update({"status": "verified"}).in_("id", chunk).eq("status", "pending").execute()
 
         if serials_with_custom_patch:
             def _patch_one_serial(pair: tuple[str, Dict[str, Any]]) -> None:
@@ -1714,8 +1882,26 @@ async def sync_items_to_base(
             out["config_error"] = fatal_reason_holder[0]
         return out
 
-    summary = await asyncio.to_thread(_process_sync)
-    if summary["success_count"] > 0:
+    def _release_claim(_fut: Any = None) -> None:
+        release_serials(seen_req_ids)
+        if _fut is not None and not _fut.cancelled():
+            _fut.exception()  # đánh dấu đã đọc lỗi, tránh cảnh báo "never retrieved" nếu request bị hủy
+
+    claim_transferred = False
+    try:
+        # Đối chiếu trực tiếp Base theo serial: thẻ đã có (kể cả import Excel ngoài App) sẽ được liên kết, không tạo trùng
+        base_linked = await _link_existing_base_cards(list(seen_req_ids), actor)
+        worker = asyncio.ensure_future(asyncio.to_thread(_process_sync))
+        worker.add_done_callback(_release_claim)
+        claim_transferred = True
+        # shield: nếu request bị hủy giữa chừng, tiến trình ghi vẫn chạy nốt và chỉ nhả khóa khi xong
+        summary = await asyncio.shield(worker)
+    finally:
+        if not claim_transferred:
+            _release_claim()
+
+    _invalidate_inventory_caches(counts=True, batches=True)
+    if summary["success_count"] > 0 or any(r.get("base_matched") for r in summary["results"]):
         await _broadcast_ws(
             {
                 "type": "inventory_base_synced",
@@ -1727,11 +1913,122 @@ async def sync_items_to_base(
     return {"ok": True, **summary}
 
 
+async def _link_existing_base_cards(serial_ids: List[str], actor: str) -> Dict[str, List[Dict[str, Any]]]:
+    """Đối chiếu Base theo serial của các đơn sắp đẩy; trả {serial_id: [thẻ đã có trên Base]}."""
+    db = _db()
+    rows = await asyncio.to_thread(
+        _chunked_in_select, db, TABLE_SERIALS, "id, serial_number, status, batch_code, model_name", "id", serial_ids
+    )
+    try:
+        res = await reconcile_inventory_with_base(
+            db, actor=actor, serial_rows=rows, wait=True, already_claimed=True
+        )
+    except BaseScanError as exc:
+        if exc.unavailable:
+            logger.warning(f"[INVENTORY-BASE] Bỏ qua đối chiếu Base trước khi đẩy: {exc}")
+            return {}
+        raise HTTPException(
+            status_code=502,
+            detail=f"Không đối chiếu được với Base nên chưa đẩy để tránh tạo thẻ trùng: {exc}",
+        )
+    return res.get("serial_jobs") or {}
+
+
+# ==================== API: ĐỐI SOÁT TOÀN BỘ VỚI BASE ====================
+@router.post("/reconcile-base")
+async def reconcile_base(
+    body: Optional[ReconcileBaseRequest] = None,
+    user: dict = Depends(_require_inventory_admin_user),
+):
+    """Đối soát toàn bộ đơn pending với thẻ trên Base #19844 (kể cả thẻ import Excel/CSV trực tiếp)."""
+    actor = _get_actor_name(user)
+    batch_code = (body.batch_code if body else None) or None
+    try:
+        result = await reconcile_inventory_with_base(_db(), actor=actor, batch_code=batch_code)
+    except ReconcileBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except BaseScanError as exc:
+        raise HTTPException(status_code=400 if exc.unavailable else 502, detail=str(exc))
+
+    result.pop("serial_jobs", None)
+    _invalidate_inventory_caches(counts=True, batches=True)
+    if result["matched_jobs"] > 0 or result["affected_items"] > 0:
+        await _broadcast_ws({"type": "inventory_base_reconciled", "linked_serials": result["linked_serials"], "actor": actor})
+    return result
+
+
+# ==================== API: THU HỒI THEO LÔ ====================
+@router.get("/withdraw-batch/preview")
+async def preview_withdraw_batch(
+    batch_code: str = Query(..., min_length=1, max_length=50),
+    user: dict = Depends(_require_inventory_admin_user),
+):
+    """Xem trước các thẻ Base sẽ bị thu hồi trong một lô và trạng thái cấu hình lý do thất bại."""
+    try:
+        plan = await plan_batch_withdrawal(_db(), batch_code)
+    except WithdrawError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+    cfg = await asyncio.to_thread(_get_base_cleaning_config)
+    reason: Dict[str, Any] = {"id": "", "source": "", "options": []}
+    if plan["jobs"]:
+        reason = await resolve_failed_reason(cfg.get("failed_reason_id") or "")
+    data = preview_payload(plan)
+    data.update(
+        {
+            "confirmation_text": WITHDRAW_CONFIRMATION,
+            "failed_reason_ready": bool(reason["id"]),
+            "failed_reason_source": reason["source"],
+            "failed_reason_options": reason["options"],
+        }
+    )
+    return {"ok": True, **data}
+
+
+@router.post("/withdraw-batch")
+async def withdraw_sync_batch(
+    body: WithdrawBatchRequest,
+    user: dict = Depends(_require_inventory_admin_user),
+):
+    """Thu hồi toàn bộ thẻ Base của một lô đã đẩy (Base chỉ hỗ trợ đánh dấu thất bại qua job/fail)."""
+    if body.confirmation.strip().upper() != WITHDRAW_CONFIRMATION:
+        raise HTTPException(status_code=400, detail=f"Vui lòng gõ '{WITHDRAW_CONFIRMATION}' để xác nhận thu hồi.")
+
+    actor = _get_actor_name(user)
+    cfg = await asyncio.to_thread(_get_base_cleaning_config)
+    base_username = await asyncio.to_thread(_resolve_user_base_username, user)
+    base_username = base_username or str(cfg.get("creator_username") or cfg.get("username") or "").strip().lstrip("@")
+
+    try:
+        result = await withdraw_batch(
+            _db(),
+            batch_code=body.batch_code,
+            actor=actor,
+            base_username=base_username,
+            configured_reason_id=cfg.get("failed_reason_id") or "",
+            requested_reason_id=body.failed_reason_id or "",
+        )
+    except WithdrawError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+    _invalidate_inventory_caches(counts=True, batches=True)
+    if result["withdrawn_jobs"] > 0 or result["already_withdrawn"] > 0:
+        await _broadcast_ws(
+            {
+                "type": "inventory_base_withdrawn",
+                "batch_code": result["batch_code"],
+                "withdrawn_jobs": result["withdrawn_jobs"],
+                "actor": actor,
+            }
+        )
+    return result
+
+
 # ==================== API: XUẤT EXCEL CHUẨN MẪU IMPORT BASE ====================
 @router.post("/export-base-excel")
 async def export_base_import_excel(
     body: ExportExcelRequest,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(_require_inventory_admin_user),
 ):
     if openpyxl is None:
         raise HTTPException(status_code=500, detail="Server chưa cài thư viện openpyxl.")
@@ -1739,20 +2036,39 @@ async def export_base_import_excel(
     def _build_excel() -> io.BytesIO:
         db = _db()
         rules_map = _load_model_rules_map()
-        query = db.table(TABLE_SERIALS).select("*")
-        if body.ids:
-            query = query.in_("id", body.ids)
+        if body.ids is not None:
+            if not body.ids:
+                raise HTTPException(status_code=400, detail="Chưa chọn dòng nào để xuất Excel.")
+            rows = _chunked_in_select(db, TABLE_SERIALS, "*", "id", body.ids)
+            rows.sort(key=lambda r: _sort_key_dt(r.get("created_at")), reverse=True)
         else:
+            query = db.table(TABLE_SERIALS).select("*")
             if body.status and body.status != "all" and body.status in ALLOWED_STATUSES:
                 query = query.eq("status", body.status)
             if body.batch_code and body.batch_code.strip():
                 query = query.eq("batch_code", body.batch_code.strip())
             if body.created_by_name and body.created_by_name.strip():
                 query = query.eq("created_by_name", body.created_by_name.strip())
-            query = query.limit(500)
-
-        res = query.order("created_at", desc=True).execute()
-        rows = res.data or []
+            if body.scan_source and body.scan_source.strip():
+                query = query.eq("scan_source", body.scan_source.strip())
+            if body.date_from and body.date_from.strip():
+                try:
+                    d_from = datetime.strptime(body.date_from.strip(), "%Y-%m-%d").replace(tzinfo=VN_TZ)
+                    query = query.gte("created_at", d_from.astimezone(timezone.utc).isoformat())
+                except ValueError:
+                    pass
+            if body.date_to and body.date_to.strip():
+                try:
+                    d_to = datetime.strptime(body.date_to.strip(), "%Y-%m-%d").replace(tzinfo=VN_TZ) + timedelta(days=1)
+                    query = query.lt("created_at", d_to.astimezone(timezone.utc).isoformat())
+                except ValueError:
+                    pass
+            if body.q and body.q.strip():
+                safe_q = _safe_search_token(body.q)
+                if safe_q:
+                    query = query.or_(f"serial_number.ilike.%{safe_q}%,model_name.ilike.%{safe_q}%")
+            res = query.order("created_at", desc=True).limit(500).execute()
+            rows = res.data or []
 
         wb = openpyxl.Workbook()
         ws_base = wb.active
@@ -1848,11 +2164,11 @@ async def export_base_import_excel(
 
             for jt in job_titles:
                 base_row = [""] * len(base_headers)
-                base_row[3] = jt                    # D: Tên nhiệm vụ (*)
-                base_row[6] = "Tiếp Nhận Thiết Bị"  # G: Giai đoạn (*)
-                base_row[12] = serial_num           # M: Số serial: (*)
-                base_row[15] = batch_code           # P: Ghi chú Khác
-                base_row[16] = counter_val          # Q: Counter
+                base_row[3] = _sanitize_excel_cell(jt)          # D: Tên nhiệm vụ (*)
+                base_row[6] = "Tiếp Nhận Thiết Bị"              # G: Giai đoạn (*)
+                base_row[12] = _sanitize_excel_cell(serial_num) # M: Số serial: (*)
+                base_row[15] = _sanitize_excel_cell(batch_code) # P: Ghi chú Khác
+                base_row[16] = _sanitize_excel_cell(counter_val)# Q: Counter
                 ws_base.append(base_row)
 
                 for c_i in range(1, len(base_headers) + 1):

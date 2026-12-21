@@ -8,7 +8,6 @@ import time
 import unicodedata
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
-from postgrest.exceptions import APIError
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 
@@ -98,6 +97,17 @@ def _scan_custom_field(custom_fields: dict, keywords: tuple) -> Optional[str]:
                 return val
     return None
 
+def _merge_non_empty(base: dict, override: dict) -> dict:
+    """Gộp dict ưu tiên override nhưng không để giá trị rỗng ghi đè dữ liệu đã có."""
+    merged = dict(base) if isinstance(base, dict) else {}
+    if not isinstance(override, dict):
+        return merged
+    for k, v in override.items():
+        if v is None or v == "" or v == [] or v == {}:
+            merged.setdefault(k, v)
+        else:
+            merged[k] = v
+    return merged
 
 def _extract_form_custom_fields(job_obj: dict) -> dict:
     """Base API /job/get thường trả custom fields trong mảng 'form'."""
@@ -358,6 +368,8 @@ async def find_existing_repair_ticket(
     def _query() -> Optional[dict]:
         # 1. Khớp theo Job ID
         for jid in clean_ids:
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", jid):
+                continue
             res = (
                 supabase.table("repairs")
                 .select("*")
@@ -907,7 +919,6 @@ async def receive_base_webhook(request: Request, bg_tasks: BackgroundTasks):
         workflow_repair = str(settings.get("workflow_repair_id") or settings.get("workflow_repair") or "18190").strip()
         workflow_storage = str(settings.get("workflow_storage_id") or settings.get("workflow_storage") or "18720").strip()
         workflow_delivery = str(settings.get("workflow_delivery_id") or settings.get("workflow_delivery") or "18249").strip()
-        configured_secret = settings.get("base_shared_secret", "")
 
         # 1. Parse Request Body & chuẩn hóa key ngoặc vuông từ Base form-urlencoded
         content_type = request.headers.get("content-type", "")
@@ -936,13 +947,17 @@ async def receive_base_webhook(request: Request, bg_tasks: BackgroundTasks):
             )
             if s and s.strip()
         ]
+        if not valid_secrets:
+            logger.error("Webhook: Chưa cấu hình Secret Token trong system_settings — từ chối để đảm bảo an toàn")
+            raise HTTPException(status_code=503, detail="Webhook chưa được cấu hình xác thực")
+
         incoming_secret = str(
             request.headers.get("x-base-secret")
             or request.query_params.get("secret")
             or payload.get("secret")
             or ""
         ).strip()
-        if valid_secrets and not any(
+        if not incoming_secret or not any(
             hmac.compare_digest(incoming_secret.encode(), sec.encode()) for sec in valid_secrets
         ):
             logger.warning("Webhook: Secret Token không khớp hoặc bị thiếu")
@@ -985,11 +1000,30 @@ async def receive_base_webhook(request: Request, bg_tasks: BackgroundTasks):
                 job_id, preferred_apps=["cleaning", "repair", "storage"]
             )
             if isinstance(fetched_cleaning_job, dict):
-                job_data = {**fetched_cleaning_job, **job_data}
+                fetched_wf_obj = (
+                    fetched_cleaning_job.get("workflow")
+                    if isinstance(fetched_cleaning_job.get("workflow"), dict)
+                    else {}
+                )
+                fetched_wf_id = str(
+                    fetched_cleaning_job.get("workflow_id")
+                    or fetched_cleaning_job.get("wf_id")
+                    or fetched_wf_obj.get("id")
+                    or fetched_cleaning_job.get("container_id")
+                    or ""
+                ).strip()
+
+                job_data = _merge_non_empty(fetched_cleaning_job, job_data)
+                if fetched_wf_id:
+                    job_data["_verified_workflow_id"] = fetched_wf_id
                 if isinstance(fetched_cleaning_job.get("stage"), dict):
                     job_data["stage"] = fetched_cleaning_job["stage"]
-                if fetched_cleaning_job.get("status") and not job_data.get("status"):
+                if fetched_cleaning_job.get("status") is not None and str(fetched_cleaning_job.get("status")).strip() != "":
                     job_data["status"] = fetched_cleaning_job["status"]
+                if fetched_cleaning_job.get("state") is not None and str(fetched_cleaning_job.get("state")).strip() != "":
+                    job_data["state"] = fetched_cleaning_job["state"]
+                if fetched_cleaning_job.get("is_archive") is not None:
+                    job_data["is_archive"] = fetched_cleaning_job["is_archive"]
         elif need_api_enrich and workflow_id not in {workflow_repair, workflow_install}:
             preferred = (
                 ["cleaning", "storage", "delivery", "repair"]
@@ -1002,7 +1036,7 @@ async def receive_base_webhook(request: Request, bg_tasks: BackgroundTasks):
             )
             fetched_job = await base_client.fetch_job_detail(job_id, preferred_apps=preferred)
             if isinstance(fetched_job, dict):
-                job_data = {**fetched_job, **job_data}
+                job_data = _merge_non_empty(fetched_job, job_data)
                 if isinstance(fetched_job.get("stage"), dict):
                     job_data["stage"] = fetched_job["stage"]
                 if not workflow_id:
@@ -1035,7 +1069,9 @@ async def receive_base_webhook(request: Request, bg_tasks: BackgroundTasks):
             except Exception:
                 pass
 
-        if isinstance(raw_payload_stage, dict):
+        if workflow_id == workflow_cleaning and isinstance(raw_job_stage, dict):
+            stage_obj = raw_job_stage
+        elif isinstance(raw_payload_stage, dict):
             stage_obj = raw_payload_stage
         elif isinstance(raw_job_stage, dict):
             stage_obj = raw_job_stage
@@ -1043,12 +1079,22 @@ async def receive_base_webhook(request: Request, bg_tasks: BackgroundTasks):
             stage_obj = raw_payload_stage or raw_job_stage or {}
 
         if isinstance(stage_obj, dict):
-            stage_name = str(
-                stage_obj.get("name") or payload.get("stage_name") or job_data.get("stage_name") or ""
-            ).strip()
-            metatype = str(
-                stage_obj.get("metatype") or payload.get("metatype") or job_data.get("metatype") or ""
-            ).strip().lower()
+            if workflow_id == workflow_cleaning and isinstance(raw_job_stage, dict):
+                stage_name = str(
+                    stage_obj.get("name") or job_data.get("stage_name") or payload.get("stage_name") or ""
+                ).strip()
+                metatype = str(
+                    stage_obj["metatype"]
+                    if "metatype" in stage_obj and stage_obj.get("metatype") is not None
+                    else (job_data.get("metatype") or payload.get("metatype") or "")
+                ).strip().lower()
+            else:
+                stage_name = str(
+                    stage_obj.get("name") or payload.get("stage_name") or job_data.get("stage_name") or ""
+                ).strip()
+                metatype = str(
+                    stage_obj.get("metatype") or payload.get("metatype") or job_data.get("metatype") or ""
+                ).strip().lower()
         else:
             stage_name = str(
                 payload.get("stage_name") or job_data.get("stage_name") or stage_obj or ""
@@ -1185,6 +1231,7 @@ async def receive_base_webhook(request: Request, bg_tasks: BackgroundTasks):
                 metatype=metatype,
                 state=state,
                 custom_fields_data=custom_fields_data,
+                expected_workflow_id=workflow_cleaning,
             )
             return {
                 "status": cleaning_res.get("status", "success"),
@@ -1757,6 +1804,105 @@ def _parse_cleaning_task_name(task_name: str) -> tuple[str, str]:
     raw = re.sub(r"^\d{6}\s+", "", raw).strip()
     return raw or "Máy in chưa rõ model", part_label
 
+_cleaning_upsert_lock = asyncio.Lock()
+
+
+def _detect_cleaning_part_type(part_label: str) -> str:
+    norm = _norm_vn_text(part_label)
+    if "dau phun" in norm:
+        return "head"
+    if "co may" in norm:
+        return "body"
+    return "full"
+
+
+def _escape_like(val: str) -> str:
+    return val.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _find_inventory_serial(serial_norm: str, inv_serial_id: Optional[str] = None) -> Optional[dict]:
+    """Ưu tiên tra cứu chính xác theo id / serial_number (tận dụng index), fallback ilike đã escape wildcard."""
+    if inv_serial_id:
+        rows = (
+            supabase.table("inventory_serials")
+            .select("id, model_name, status")
+            .eq("id", inv_serial_id)
+            .limit(1)
+            .execute()
+        ).data
+        if rows:
+            return rows[0]
+    if not serial_norm:
+        return None
+
+    exact = (
+        supabase.table("inventory_serials")
+        .select("id, model_name, status")
+        .eq("serial_number", serial_norm)
+        .limit(1)
+        .execute()
+    ).data
+    if exact:
+        return exact[0]
+
+    fallback = (
+        supabase.table("inventory_serials")
+        .select("id, model_name, status")
+        .ilike("serial_number", _escape_like(serial_norm))
+        .limit(1)
+        .execute()
+    ).data
+    return (fallback or [None])[0]
+
+
+async def _link_inventory_base_sync(
+    clean_job_id: str,
+    serial_norm: str,
+    part_type: str,
+) -> tuple[dict, Optional[dict], bool]:
+    """
+    Liên kết thẻ Base #19844 (kể cả tạo tay / import Excel) về inventory_base_sync + inventory_serials.
+    Trả về: (sync_meta, inv_row, newly_linked).
+    """
+    def _run():
+        sync_rows = (
+            supabase.table("inventory_base_sync")
+            .select("serial_id, serial_number, part_type")
+            .eq("base_job_id", clean_job_id)
+            .limit(1)
+            .execute()
+        ).data
+        sync_meta = (sync_rows or [None])[0] or {}
+        inv_row = _find_inventory_serial(serial_norm, sync_meta.get("serial_id"))
+        newly_linked = False
+
+        if inv_row:
+            if not sync_meta:
+                payload_sync = {
+                    "serial_id": inv_row["id"],
+                    "serial_number": serial_norm or inv_row.get("serial_number"),
+                    "base_job_id": clean_job_id,
+                    "part_type": part_type,
+                    # Bổ sung các cột NOT NULL khác nếu bảng inventory_base_sync yêu cầu (vd: base_job_name, synced_by, synced_at)
+                }
+                try:
+                    supabase.table("inventory_base_sync").insert(payload_sync).execute()
+                    sync_meta = payload_sync
+                    newly_linked = True
+                except Exception as ins_err:
+                    if "23505" not in str(ins_err) and "duplicate" not in str(ins_err).lower():
+                        raise
+
+            # Chỉ nâng pending -> verified, không hạ cấp nếu đã completed
+            if str(inv_row.get("status") or "").strip().lower() == "pending":
+                supabase.table("inventory_serials").update({"status": "verified"}).eq("id", inv_row["id"]).execute()
+                inv_row["status"] = "verified"
+
+        return sync_meta, inv_row, newly_linked
+
+    async with _cleaning_upsert_lock:
+        return await asyncio.to_thread(_run)
+
 
 async def sync_base_cleaning_job_to_refurbished(
     payload: dict,
@@ -1767,59 +1913,121 @@ async def sync_base_cleaning_job_to_refurbished(
     metatype: str = "",
     state: str = "",
     custom_fields_data: Optional[dict] = None,
+    expected_workflow_id: str = "",
 ) -> dict:
     clean_job_id = str(job_id or "").strip()
-    is_archived = str(payload.get("is_archive") or job_data.get("is_archive") or "0").strip() == "1"
+    if not clean_job_id:
+        return {"status": "ignored", "message": "Thiếu job_id hợp lệ."}
+
+    # 0. Chốt chặn đúng workflow #19844 theo dữ liệu thực từ Base /job/get
+    if expected_workflow_id:
+        wf_obj = job_data.get("workflow") if isinstance(job_data.get("workflow"), dict) else {}
+        actual_wf_id = str(
+            job_data.get("_verified_workflow_id")
+            or job_data.get("workflow_id")
+            or job_data.get("wf_id")
+            or wf_obj.get("id")
+            or job_data.get("container_id")
+            or ""
+        ).strip()
+        if actual_wf_id and actual_wf_id != str(expected_workflow_id).strip():
+            logger.warning(
+                f"⛔ [CLEANING-BLOCKED] Job={clean_job_id} thuộc WF='{actual_wf_id}', không phải '{expected_workflow_id}'."
+            )
+            return {
+                "status": "ignored",
+                "message": f"Chặn nhầm quy trình: job thuộc workflow '{actual_wf_id}', không phải Dọn máy.",
+            }
+
+    # Kiểm tra cả payload lẫn job_data để tránh chuỗi "0" che mất cờ "1" từ /job/get
+    is_archived = (
+        str(payload.get("is_archive") or "").strip().lower() in {"1", "true"}
+        or str(job_data.get("is_archive") or "").strip().lower() in {"1", "true"}
+    )
     if is_archived:
         return {
             "status": "ignored",
             "message": f"Thẻ Dọn máy ({clean_job_id}) đã lưu trữ/xóa trên Base.",
         }
 
-    cf = custom_fields_data or {}
     stage_obj = job_data.get("stage") if isinstance(job_data.get("stage"), dict) else {}
     stage_norm = _norm_vn_text(stage_name or stage_obj.get("name") or "")
     mt = (metatype or stage_obj.get("metatype") or "").strip().lower()
-    st = (state or job_data.get("state") or "").strip().lower()
-    job_status = str(payload.get("status") or job_data.get("status") or "").strip().lower()
+    st = (str(job_data.get("state") or "") or state).strip().lower()
+    job_status = str(job_data.get("status") or payload.get("status") or "").strip().lower()
     event_name = str(payload.get("event") or "").strip().lower()
 
+    # Chặn hẳn thẻ thất bại / hủy / xóa (không liên kết verified, không đẩy Kanban)
+    is_failed_or_cancelled = (
+        mt in {"failed", "cancelled"}
+        or st in {"failed", "cancelled", "deleted", "archived", "deleted_job"}
+        or job_status in {"failed", "cancelled"}
+        or any(neg in stage_norm for neg in ("that bai", "da huy", "huy don"))
+    )
+    if is_failed_or_cancelled:
+        return {
+            "status": "ignored",
+            "message": f"Thẻ Dọn máy ({clean_job_id}) đã thất bại/hủy ('{stage_name}').",
+        }
+
+    cf = custom_fields_data or {}
+    parsed_model, part_label = _parse_cleaning_task_name(task_name)
+    detected_part_type = _detect_cleaning_part_type(part_label)
+
+    raw_serial_early = clean_base_value(
+        payload.get("custom_so_serial")
+        or job_data.get("custom_so_serial")
+        or cf.get("so_serial")
+        or _scan_custom_field(cf, ("so_serial", "serial", "seria"))
+    )
+    serial_norm_early = _norm_serial(raw_serial_early)
+
+    # 1. Liên kết ngược về inventory_base_sync & inventory_serials NGAY từ giai đoạn đầu (chặn đẩy trùng)
+    sync_meta, inv_row_early, linked_new = await _link_inventory_base_sync(
+        clean_job_id=clean_job_id,
+        serial_norm=serial_norm_early,
+        part_type=detected_part_type,
+    )
+    if linked_new:
+        logger.info(f"🔗 [INV-BASE-LINK] Đã tự liên kết Job={clean_job_id} | Serial={serial_norm_early} -> verified")
+
+    # Tách riêng cụm phủ định "chưa/không/chờ hoàn thành" để vẫn liên kết kho nhưng KHÔNG đẩy Kanban
+    has_incomplete_phrase = any(
+        p in stage_norm
+        for p in (
+            "chua hoan thanh",
+            "khong hoan thanh",
+            "cho hoan thanh",
+            "chua hoan tat",
+            "chua xong",
+            "khong xong",
+        )
+    )
     is_done_stage = (
-        mt in {"done", "finished", "success"}
-        or st in {"done", "finished", "success"}
-        or job_status in {"done", "completed", "finished", "success", "1"}
-        or event_name in {"job.done", "job.completed", "done", "completed"}
-        or any(k in stage_norm for k in ("hoan thanh", "hoan tat", "da xong", "da don xong", "done"))
+        not has_incomplete_phrase
+        and (
+            mt in {"done", "finished", "success"}
+            or st in {"done", "finished", "success"}
+            or job_status in {"done", "completed", "finished", "success"}
+            or event_name in {"job.done", "job.completed", "done", "completed"}
+            or any(k in stage_norm for k in ("hoan thanh", "hoan tat", "da xong", "da don xong"))
+            or bool(re.search(r"\bdone\b", stage_norm))
+        )
     )
     if not is_done_stage:
         return {
-            "status": "ignored",
+            "status": "linked" if linked_new else "ignored",
             "message": f"Thẻ Dọn máy ({clean_job_id}) đang ở giai đoạn '{stage_name}', chưa Hoàn thành (status={job_status}, state={st}).",
+            "serial_number": serial_norm_early or None,
         }
 
-    # 1. Tra cứu dấu vết đẩy từ kho (inventory_base_sync) nếu có
-    sync_row = await asyncio.to_thread(
-        lambda: (
-            supabase.table("inventory_base_sync")
-            .select("serial_id, serial_number, part_type")
-            .eq("base_job_id", clean_job_id)
-            .limit(1)
-            .execute()
-        ).data
-    )
-    sync_meta = (sync_row or [None])[0] or {}
-
-    # 2. Bóc tách custom fields trên Base: Số serial, Counter, Sản phẩm OK cần dọn
-    raw_serial = clean_base_value(
-        payload.get("custom_so_serial")
-        or cf.get("so_serial")
-        or _scan_custom_field(cf, ("so_serial", "serial", "seria"))
-        or sync_meta.get("serial_number")
-    )
+    # 2. Bóc tách custom fields trên Base để đẩy xuống refurbished_machines
+    raw_serial = clean_base_value(serial_norm_early or sync_meta.get("serial_number"))
     serial_norm = _norm_serial(raw_serial)
 
     raw_counter = clean_base_value(
         payload.get("custom_counter")
+        or job_data.get("custom_counter")
         or payload.get("custom_bo_dem")
         or cf.get("counter")
         or cf.get("bo_dem")
@@ -1830,14 +2038,14 @@ async def sync_base_cleaning_job_to_refurbished(
 
     ok_parts_raw = clean_base_value(
         payload.get("custom_san_pham_ok_can_don")
+        or job_data.get("custom_san_pham_ok_can_don")
         or cf.get("san_pham_ok_can_don")
         or _scan_custom_field(cf, ("san_pham_ok", "ok_can_don", "san_pham"))
     )
 
-    parsed_model, part_label = _parse_cleaning_task_name(task_name)
     if not part_label and sync_meta.get("part_type") in {"head", "body"}:
         part_label = "Đầu phun" if sync_meta["part_type"] == "head" else "Cơ máy"
-    model_name = (sync_meta.get("model_name") or parsed_model).strip()
+    model_name = ((inv_row_early or {}).get("model_name") or parsed_model).strip()
 
     summary_piece = ""
     if part_label and ok_parts_raw:
@@ -1885,19 +2093,17 @@ async def sync_base_cleaning_job_to_refurbished(
                 "serial_number": row.get("serial_number"),
             }
 
-        # 3b. Nếu trùng serial_number đang ở Cột 1 hoặc Cột 2 -> gom cụm (Đầu phun + Cơ máy) vào chung 1 thẻ
+        # 3b. Lọc thẳng theo serial_number ở DB thay vì tải toàn bộ bảng về RAM
         if serial_norm:
-            active_rows = (
+            matched_rows = (
                 supabase.table("refurbished_machines")
                 .select("*")
                 .in_("kanban_stage", ["cleaned", "ready_to_sell"])
-                .not_.is_("serial_number", "null")
+                .eq("serial_number", serial_norm)
+                .limit(1)
                 .execute()
             ).data or []
-            matched = next(
-                (r for r in active_rows if _norm_serial(r.get("serial_number")) == serial_norm),
-                None,
-            )
+            matched = matched_rows[0] if matched_rows else None
             if matched:
                 merged_ids = list(dict.fromkeys([*(matched.get("base_job_ids") or []), clean_job_id]))
                 old_sum = (matched.get("part_status_summary") or "").strip()
@@ -1923,29 +2129,10 @@ async def sync_base_cleaning_job_to_refurbished(
                     "serial_number": serial_norm,
                 }
 
-        # 3c. Tìm inventory_serial_id và model_name từ bảng inventory_serials
+        # 3c. Tái sử dụng inv_row_early, tránh query lặp
         inv_serial_id = sync_meta.get("serial_id")
         resolved_model_name = model_name
-        inv_row = None
-        if inv_serial_id:
-            inv_res = (
-                supabase.table("inventory_serials")
-                .select("id, model_name")
-                .eq("id", inv_serial_id)
-                .limit(1)
-                .execute()
-            ).data
-            inv_row = (inv_res or [None])[0]
-        elif serial_norm:
-            inv_res = (
-                supabase.table("inventory_serials")
-                .select("id, model_name")
-                .ilike("serial_number", serial_norm)
-                .limit(1)
-                .execute()
-            ).data
-            inv_row = (inv_res or [None])[0]
-
+        inv_row = inv_row_early or _find_inventory_serial(serial_norm, inv_serial_id)
         if inv_row:
             inv_serial_id = inv_row.get("id") or inv_serial_id
             inv_model = (inv_row.get("model_name") or "").strip()
@@ -1975,7 +2162,8 @@ async def sync_base_cleaning_job_to_refurbished(
             "serial_number": serial_norm or clean_job_id,
         }
 
-    res = await asyncio.to_thread(_upsert_refurbished)
+    async with _cleaning_upsert_lock:
+        res = await asyncio.to_thread(_upsert_refurbished)
     if res.get("status") == "success":
         try:
             from routers.refurbished_machines import _broadcast_refurbished_event, _presets_cache

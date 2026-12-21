@@ -18,6 +18,45 @@ MAX_EMPTY_STREAK = 2     # Số trang liên tiếp không có job mới trước
 PAGE_RETRY_ATTEMPTS = 2  # Số lần thử lại mỗi trang nếu gặp lỗi mạng/5xx tạm thời
 
 
+_NOT_FOUND_MARKERS = (
+    "not found",
+    "not_found",
+    "không tìm thấy",
+    "khong tim thay",
+    "job_invalid",
+    "invalid job",
+    "does not exist",
+)
+
+
+def _find_failed_reasons(node, _depth: int = 0) -> List[dict]:
+    """Tìm danh sách lý do thất bại ({id, name}) ở bất kỳ cấp nào trong phản hồi /workflow/get."""
+    found: List[dict] = []
+    if _depth > 6:
+        return found
+    if isinstance(node, dict):
+        for key, val in node.items():
+            kl = str(key).lower()
+            if "fail" in kl and "reason" in kl:
+                items = list(val.values()) if isinstance(val, dict) else (val if isinstance(val, list) else [])
+                for it in items:
+                    if isinstance(it, dict) and str(it.get("id") or "").strip():
+                        found.append(
+                            {
+                                "id": str(it["id"]).strip(),
+                                "name": str(
+                                    it.get("name") or it.get("content") or it.get("title") or it.get("label") or ""
+                                ).strip(),
+                            }
+                        )
+            else:
+                found.extend(_find_failed_reasons(val, _depth + 1))
+    elif isinstance(node, list):
+        for it in node:
+            found.extend(_find_failed_reasons(it, _depth + 1))
+    return list({r["id"]: r for r in found}.values())
+
+
 class BaseClient:
     def __init__(self):
         self._cache: Optional[Dict[str, str]] = None
@@ -190,6 +229,72 @@ class BaseClient:
 
         return None
 
+    async def _call_api(
+        self, endpoint: str, form: Dict[str, str], app_name: str = "cleaning", timeout: float = 15.0
+    ) -> dict:
+        """POST tới Base API, tự thử lần lượt token/khóa. Trả {ok, data, error, not_found, fatal}."""
+        settings = await self._get_settings()
+        candidates = self._get_candidate_tokens(app_name, settings)
+        if not candidates:
+            return {"ok": False, "error": "Chưa cấu hình Access Token Base cho quy trình Dọn máy.", "fatal": True}
+
+        last_error = "Không gọi được Base API"
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            for _label, token in candidates:
+                for key_name in ("access_token_v2", "access_token"):
+                    try:
+                        res = await client.post(f"{BASE_API_URL}/{endpoint}", data={key_name: token, **form})
+                    except Exception as exc:
+                        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+                    raw = res.text.strip()
+                    try:
+                        data = res.json()
+                    except Exception:
+                        data = {}
+
+                    msg = ""
+                    if res.status_code >= 400:
+                        msg = f"HTTP {res.status_code}: {raw[:300] or 'Empty response'}"
+                    elif isinstance(data, dict):
+                        code = data.get("code")
+                        if code is not None and str(code).strip() not in {"1", "200"}:
+                            msg = str(data.get("message") or data.get("error") or raw[:300] or "Base API từ chối yêu cầu")
+
+                    if not msg:
+                        return {"ok": True, "data": data}
+
+                    last_error = msg
+                    low = msg.lower()
+                    if any(m in low for m in self._TOKEN_ERR_MARKERS):
+                        continue
+                    return {"ok": False, "error": msg, "not_found": any(m in low for m in _NOT_FOUND_MARKERS)}
+
+        return {"ok": False, "error": last_error}
+
+    async def mark_job_failed(
+        self, job_id: str, username: str, failed_reason_id: str, note: str = ""
+    ) -> dict:
+        """Đánh dấu thẻ thất bại qua /job/fail (Base public API không có thao tác xóa/lưu trữ thẻ)."""
+        form = {
+            "id": str(job_id or "").strip(),
+            "username": str(username or "").strip(),
+            "failed_reason_id": str(failed_reason_id or "").strip(),
+        }
+        if note:
+            form["note"] = note
+        return await self._call_api("job/fail", form)
+
+    async def fetch_workflow_failed_reasons(self, app_name: str = "cleaning") -> Optional[List[dict]]:
+        """Đọc danh sách lý do thất bại của quy trình qua /workflow/get; None nếu không gọi được Base."""
+        _, wf_id = await self.get_token_and_wf(app_name)
+        if not wf_id:
+            return None
+        res = await self._call_api("workflow/get", {"id": wf_id}, app_name)
+        if not res.get("ok"):
+            return None
+        return _find_failed_reasons(res.get("data"))
+
     async def _post_page_with_retry(
         self, client: httpx.AsyncClient, url: str, form_data: dict, app_name: str, page: int
     ) -> Optional[dict]:
@@ -222,11 +327,17 @@ class BaseClient:
         return None
 
     async def fetch_jobs(
-        self, app_name: str = "repair", max_items: Optional[int] = None
+        self,
+        app_name: str = "repair",
+        max_items: Optional[int] = None,
+        *,
+        page_limit: Optional[int] = None,
+        page_keys: tuple = ("page",),
     ) -> Optional[List[dict]]:
         """
         Lấy danh sách Jobs của workflow trên Base.
         Nếu truyền max_items (vd: 10, 20, 50), chỉ lấy đúng số lượng job mới nhất.
+        page_limit: số job mỗi trang (Base tối đa 500); page_keys: tên tham số phân trang gửi kèm.
         """
         app = (app_name or "repair").strip().lower()
         settings = await self._get_settings()
@@ -239,7 +350,20 @@ class BaseClient:
             )
             return None
 
-        page_limit = min(PAGE_LIMIT, max_items) if (max_items and max_items > 0) else PAGE_LIMIT
+        base_limit = max(1, min(int(page_limit), 500)) if page_limit else PAGE_LIMIT
+        page_limit = min(base_limit, max_items) if (max_items and max_items > 0) else base_limit
+
+        def _form(key_name: str, tok_val: str, page_no: int) -> dict:
+            form = {
+                key_name: tok_val,
+                "workflow_id": wf_id,
+                "limit": page_limit,
+                "type": "all",
+            }
+            for pk in page_keys:
+                form[pk] = page_no
+            return form
+
         all_jobs: List[dict] = []
         seen_ids = set()
         page = 0
@@ -257,13 +381,7 @@ class BaseClient:
                             resp_data = await self._post_page_with_retry(
                                 client=client,
                                 url=f"{BASE_API_URL}/jobs/get",
-                                form_data={
-                                    key_name: tok_val,
-                                    "workflow_id": wf_id,
-                                    "limit": page_limit,
-                                    "page": page,
-                                    "type": "all",
-                                },
+                                form_data=_form(key_name, tok_val, page),
                                 app_name=app,
                                 page=page,
                             )
@@ -293,13 +411,7 @@ class BaseClient:
                     data = await self._post_page_with_retry(
                         client=client,
                         url=f"{BASE_API_URL}/jobs/get",
-                        form_data={
-                            key_name: tok_val,
-                            "workflow_id": wf_id,
-                            "limit": page_limit,
-                            "page": page,
-                            "type": "all",
-                        },
+                        form_data=_form(key_name, tok_val, page),
                         app_name=app,
                         page=page,
                     )

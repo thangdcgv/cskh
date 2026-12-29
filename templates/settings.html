@@ -29,6 +29,129 @@
   padding-bottom: 0.6rem;
   border-bottom: 1px solid var(--border-color);
 }
+html:is(.light-theme, .warm-theme) .warranty-terms-section {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+html:is(.light-theme, .warm-theme) .warranty-terms-section .table-container {
+  background: #ffffff;
+  border-color: #cbd5e1;
+}
+html:is(.light-theme, .warm-theme) .warranty-terms-section th {
+  color: #334155;
+  background: #e2e8f0;
+  border-bottom-color: #cbd5e1;
+}
+html:is(.light-theme, .warm-theme) .warranty-terms-section td {
+  color: #334155;
+  border-bottom-color: #e2e8f0;
+}
+html:is(.light-theme, .warm-theme) .warranty-terms-section tr:hover td {
+  background: #f1f5f9;
+}
+html:is(.light-theme, .warm-theme) .warranty-terms-section .warranty-term-valid {
+  color: #065f46;
+  background: #d1fae5;
+  border-color: #6ee7b7;
+}
+html:is(.light-theme, .warm-theme) .warranty-terms-section .warranty-term-invalid {
+  color: #9f1239;
+  background: #ffe4e6;
+  border-color: #fda4af;
+}
+html:is(.light-theme, .warm-theme) .warranty-terms-section .warranty-term-note {
+  color: #92400e;
+  background: #fef3c7;
+  border-color: #fcd34d;
+}
+html:is(.light-theme, .warm-theme) .warranty-terms-section .warranty-term-active {
+  color: #047857;
+}
+html:is(.light-theme, .warm-theme) .warranty-terms-section .warranty-term-inactive {
+  color: #475569;
+}
+html:is(.light-theme, .warm-theme) .warranty-terms-section .warranty-term-edit {
+  color: #0369a1;
+}
+html:is(.light-theme, .warm-theme) .warranty-terms-section .warranty-term-edit:hover {
+  color: #075985;
+  background: #e0f2fe;
+}
+html:is(.light-theme, .warm-theme) .warranty-terms-section .warranty-term-delete {
+  color: #be123c;
+}
+html:is(.light-theme, .warm-theme) .warranty-terms-section .warranty-term-delete:hover {
+  color: #9f1239;
+  background: #ffe4e6;
+}
+html:is(.light-theme, .warm-theme) .mapping-table-section {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+html:is(.light-theme, .warm-theme) .mapping-table-section .table-container {
+  background: #ffffff;
+  border-color: #cbd5e1;
+}
+html:is(.light-theme, .warm-theme) .mapping-table-section th {
+  color: #334155;
+  background: #e2e8f0;
+  border-bottom-color: #cbd5e1;
+}
+html:is(.light-theme, .warm-theme) .mapping-table-section td {
+  color: #334155;
+  border-bottom-color: #e2e8f0;
+}
+html:is(.light-theme, .warm-theme) .mapping-table-section tr:hover td {
+  background: #f1f5f9;
+}
+html:is(.light-theme, .warm-theme) .mapping-table-section .mapping-stage {
+  color: #075985;
+}
+html:is(.light-theme, .warm-theme) .mapping-table-section .mapping-description {
+  color: #475569;
+}
+html:is(.light-theme, .warm-theme) .mapping-table-section .badge-received,
+html:is(.light-theme, .warm-theme) .mapping-table-section .badge-fixed {
+  color: #075985;
+  background: #e0f2fe;
+  border-color: #7dd3fc;
+}
+html:is(.light-theme, .warm-theme) .mapping-table-section .badge-processing {
+  color: #6b21a8;
+  background: #f3e8ff;
+  border-color: #d8b4fe;
+}
+html:is(.light-theme, .warm-theme) .mapping-table-section .badge-returned {
+  color: #065f46;
+  background: #d1fae5;
+  border-color: #6ee7b7;
+}
+html:is(.light-theme, .warm-theme) .mapping-table-section .badge-cancelled {
+  color: #9f1239;
+  background: #ffe4e6;
+  border-color: #fda4af;
+}
+html:is(.light-theme, .warm-theme) .mapping-table-section .mapping-delete {
+  color: #be123c;
+}
+html:is(.light-theme, .warm-theme) .mapping-table-section .mapping-delete:hover {
+  color: #9f1239;
+  background: #ffe4e6;
+}
+html:is(.light-theme, .warm-theme) .settings-action-btn {
+  color: #ffffff !important;
+  background: #0369a1 !important;
+  border: 1px solid #075985;
+}
+html:is(.light-theme, .warm-theme) .settings-action-btn:hover {
+  color: #ffffff !important;
+  background: #075985 !important;
+}
+html:is(.light-theme, .warm-theme) .settings-action-btn :is(i, span) {
+  color: #ffffff !important;
+}
 .status-badge {
   display: inline-flex;
   align-items: center;
@@ -530,7 +653,7 @@ tr:hover td {
       </div>
     </div>
 
-    <div class="section-card mb-0">
+    <div class="section-card warranty-terms-section mb-0">
       <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4 pb-3 border-b border-[var(--border-color)]">
         <div>
           <h2 class="section-title mb-0 border-0 p-0">
@@ -538,7 +661,7 @@ tr:hover td {
           </h2>
           <p class="hint-text mt-1">Nội dung các gạch đầu dòng hiển thị ở trang tra cứu bảo hành công khai</p>
         </div>
-        <button class="btn-default text-xs py-2 px-3 flex items-center gap-1.5" onclick="openTermModal()">
+        <button class="btn-default settings-action-btn text-xs py-2 px-3 flex items-center gap-1.5" onclick="openTermModal()">
           <i class="fa-solid fa-plus"></i> Thêm Điều Khoản
         </button>
       </div>
@@ -563,7 +686,7 @@ tr:hover td {
 
   <!-- TAB 4: ÁNH XẠ TRẠNG THÁI BASE STAGE -->
   <div id="panel-mappings" class="tab-panel">
-    <div class="section-card mb-0">
+    <div class="section-card mapping-table-section mb-0">
       <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4 pb-3 border-b border-[var(--border-color)]">
         <div>
           <h2 class="section-title mb-0 border-0 p-0">
@@ -571,7 +694,7 @@ tr:hover td {
           </h2>
           <p class="hint-text mt-1">Chuyển đổi tên giai đoạn (Base Stage) sang trạng thái chuẩn của Center Hub</p>
         </div>
-        <button class="btn-default text-xs py-2 px-3 flex items-center gap-1.5" onclick="openModal()">
+        <button class="btn-default settings-action-btn text-xs py-2 px-3 flex items-center gap-1.5" onclick="openModal()">
           <i class="fa-solid fa-plus"></i> Thêm Quy Tắc
         </button>
       </div>
@@ -598,7 +721,7 @@ tr:hover td {
     <span class="text-xs text-[var(--text-muted)]">
       <i class="fa-solid fa-circle-info text-sky-400 mr-1"></i> Lưu đồng bộ toàn bộ thông số cấu hình ở cả 3 tab đầu.
     </span>
-    <button id="btnSaveConfig" class="btn-default py-2.5 px-6 text-xs font-bold flex items-center gap-2 w-full sm:w-auto justify-center" onclick="saveAllConfigs()">
+    <button id="btnSaveConfig" class="btn-default settings-action-btn py-2.5 px-6 text-xs font-bold flex items-center gap-2 w-full sm:w-auto justify-center" onclick="saveAllConfigs()">
       <i class="fa-solid fa-floppy-disk"></i> <span>Lưu Tất Cả Cấu Hình</span>
     </button>
   </div>
@@ -1013,9 +1136,9 @@ async function loadWarrantyTerms() {
     }
 
     const typeBadges = {
-      VALID: '<span class="px-2 py-0.5 text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded">✅ Được BH</span>',
-      INVALID: '<span class="px-2 py-0.5 text-[11px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/20 rounded">❌ Từ chối</span>',
-      NOTE: '<span class="px-2 py-0.5 text-[11px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20 rounded">📌 Lưu ý</span>'
+      VALID: '<span class="warranty-term-badge warranty-term-valid px-2 py-0.5 text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded">✅ Được BH</span>',
+      INVALID: '<span class="warranty-term-badge warranty-term-invalid px-2 py-0.5 text-[11px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/20 rounded">❌ Từ chối</span>',
+      NOTE: '<span class="warranty-term-badge warranty-term-note px-2 py-0.5 text-[11px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20 rounded">📌 Lưu ý</span>'
     };
 
     terms.forEach(item => {
@@ -1023,18 +1146,18 @@ async function loadWarrantyTerms() {
       const tr = document.createElement('tr');
       tr.innerHTML = `
         <td>${typeBadges[item.term_type] || escapeHtml(item.term_type)}</td>
-        <td class="text-xs text-slate-200">${escapeHtml(item.content)}</td>
+        <td class="warranty-term-content text-xs text-slate-200">${escapeHtml(item.content)}</td>
         <td class="text-center font-monospace text-slate-400">${item.display_order ?? 0}</td>
         <td class="text-center">
           ${item.is_active !== false 
-            ? '<span class="text-emerald-400 text-xs font-semibold"><i class="fa-solid fa-circle-check"></i> Hiển thị</span>' 
-            : '<span class="text-slate-500 text-xs font-semibold"><i class="fa-solid fa-circle-minus"></i> Ẩn</span>'}
+            ? '<span class="warranty-term-active text-emerald-400 text-xs font-semibold"><i class="fa-solid fa-circle-check"></i> Hiển thị</span>' 
+            : '<span class="warranty-term-inactive text-slate-500 text-xs font-semibold"><i class="fa-solid fa-circle-minus"></i> Ẩn</span>'}
         </td>
         <td class="text-right">
-          <button onclick="editTerm('${item.id}')" class="p-1.5 text-sky-400 hover:text-sky-300 hover:bg-sky-500/10 rounded-lg transition-all mr-1" title="Sửa điều khoản">
+          <button onclick="editTerm('${item.id}')" class="warranty-term-edit p-1.5 text-sky-400 hover:text-sky-300 hover:bg-sky-500/10 rounded-lg transition-all mr-1" title="Sửa điều khoản">
             <i class="fa-regular fa-pen-to-square"></i>
           </button>
-          <button onclick="deleteWarrantyTerm('${item.id}')" class="p-1.5 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-lg transition-all" title="Xóa điều khoản">
+          <button onclick="deleteWarrantyTerm('${item.id}')" class="warranty-term-delete p-1.5 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-lg transition-all" title="Xóa điều khoản">
             <i class="fa-regular fa-trash-can"></i>
           </button>
         </td>
@@ -1185,11 +1308,11 @@ async function loadMappings() {
     data.forEach(item => {
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td class="font-semibold text-sky-300 font-monospace">${escapeHtml(item.base_stage)}</td>
+        <td class="mapping-stage font-semibold text-sky-300 font-monospace">${escapeHtml(item.base_stage)}</td>
         <td>${badgeMap[item.system_status] || `<span class="status-badge">${escapeHtml(item.system_status)}</span>`}</td>
-        <td class="text-slate-400 text-xs">${escapeHtml(item.description || '—')}</td>
+        <td class="mapping-description text-slate-400 text-xs">${escapeHtml(item.description || '—')}</td>
         <td class="text-right">
-          <button onclick="deleteMapping(${item.id})" class="p-1.5 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-lg transition-all" title="Xóa quy tắc">
+          <button onclick="deleteMapping(${item.id})" class="mapping-delete p-1.5 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-lg transition-all" title="Xóa quy tắc">
             <i class="fa-regular fa-trash-can"></i>
           </button>
         </td>

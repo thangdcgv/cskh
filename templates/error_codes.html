@@ -21,22 +21,32 @@
         align-items: center;
         justify-content: center;
         overflow-y: auto;
-        padding: 1rem;
+        width: 100vw;
+        height: 100dvh;
+        max-height: 100dvh;
+        padding:
+            calc(1rem + env(safe-area-inset-top))
+            calc(1rem + env(safe-area-inset-right))
+            calc(1rem + env(safe-area-inset-bottom))
+            calc(1rem + env(safe-area-inset-left));
         background: rgba(2, 6, 23, 0.78);
         backdrop-filter: blur(5px);
     }
     #errorFormModal.hidden { display: none; }
+    .app-content.error-form-modal-active { z-index: 110; }
     .efm-dialog {
         display: flex;
         flex-direction: column;
         width: min(100%, 900px);
-        max-height: calc(100dvh - 2rem);
+        height: min(760px, calc(100dvh - 2rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+        max-height: calc(100dvh - 2rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
         overflow: hidden;
         border: 1px solid #334155;
         border-radius: 1rem;
         background: #0f172a;
         color: #e2e8f0;
         box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+        isolation: isolate;
     }
     .efm-header, .efm-footer {
         display: flex;
@@ -141,8 +151,20 @@
     html:is(.light-theme, .warm-theme) .efm-btn-cancel:hover { background: #e2e8f0; }
 
     @media (max-width: 640px) {
-        .efm-backdrop { align-items: flex-start; padding: 0.5rem; }
-        .efm-dialog { max-height: calc(100dvh - 1rem); border-radius: 0.875rem; }
+        .efm-backdrop {
+            align-items: center;
+            padding:
+                calc(0.5rem + env(safe-area-inset-top))
+                calc(0.5rem + env(safe-area-inset-right))
+                calc(0.5rem + env(safe-area-inset-bottom))
+                calc(0.5rem + env(safe-area-inset-left));
+        }
+        .efm-dialog {
+            width: 100%;
+            height: calc(100dvh - 1rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+            max-height: calc(100dvh - 1rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+            border-radius: 0.875rem;
+        }
         .efm-header, .efm-footer { padding: 0.875rem 1rem; }
         .efm-body { gap: 0.875rem; padding: 1rem; }
         .efm-grid-2, .efm-grid-3 { grid-template-columns: minmax(0, 1fr); gap: 0.875rem; }
@@ -987,10 +1009,19 @@ function openErrorFormModal(editId = null) {
     }
 
     modal.classList.remove('hidden');
+    modal.dataset.previousOverflow = document.body.style.overflow || '';
+    modal.closest('.app-content')?.classList.add('error-form-modal-active');
+    document.body.style.overflow = 'hidden';
+    requestAnimationFrame(() => document.getElementById('frmCode')?.focus());
 }
 
 function closeErrorFormModal() {
-    document.getElementById('errorFormModal')?.classList.add('hidden');
+    const modal = document.getElementById('errorFormModal');
+    if (!modal) return;
+    modal.classList.add('hidden');
+    modal.closest('.app-content')?.classList.remove('error-form-modal-active');
+    document.body.style.overflow = modal.dataset.previousOverflow || '';
+    delete modal.dataset.previousOverflow;
 }
 
 async function parseJsonSafe(res) {

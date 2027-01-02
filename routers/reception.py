@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import logging
 import json
 import re
@@ -16,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from database import settings, supabase, supabase_admin
 from routers.auth import get_current_user, get_current_user_or_redirect
-from routers.permissions import can_access, can_modify_warranty_record
+from routers.permissions import can_access, can_access_workflow, get_workflow_permissions
 from routers.refurbished_machines import mark_refurbished_machines_sold_by_serial
 from templates_config import templates
 from websocket_manager import manager
@@ -212,8 +213,10 @@ async def get_share_link(
     code: str = "",
     customer_name: str = "",
     msg_type: str = "receive",
-    _: dict = Depends(get_current_user),
+    user: dict = Depends(get_current_user),
 ):
+    if not await asyncio.to_thread(can_access, "reception", user, True):
+        raise HTTPException(status_code=403, detail="Bạn không có quyền truy cập quy trình tiếp nhận.")
     """Server sinh text + link SMS/Zalo; client chỉ copy và mở link."""
     info = await asyncio.to_thread(
         generate_sms_info, phone, customer_name, code, "", msg_type
@@ -328,7 +331,7 @@ def _safe_table_insert(client, table_name: str, payload: dict):
 # ==================== TRANG GIAO DIỆN ====================
 @router.get("/page", response_class=HTMLResponse)
 async def reception_page(request: Request, user: dict = Depends(get_current_user_or_redirect)):
-    allowed = await asyncio.to_thread(can_access, "reception", user)
+    allowed = await asyncio.to_thread(can_access, "reception", user, True)
     if not allowed:
         return HTMLResponse(
             "⛔ Bạn không có quyền truy cập trang Lễ tân tiếp nhận!",
@@ -336,34 +339,28 @@ async def reception_page(request: Request, user: dict = Depends(get_current_user
         )
 
     async def _resolve_page_perms() -> dict:
-        def _check(key: str):
-            return asyncio.to_thread(can_access, key, user)
-
-        dept_ascii = _to_ascii_sms(str(user.get("department") or "")).strip().upper()
-        role = str(user.get("role") or "").strip().lower()
-        cc_by_profile = (
-            dept_ascii == "KTLD"
-            or "LAP DAT" in dept_ascii
-            or role in ("admin", "super admin", "system admin")
-        )
-
         async def _check_cc() -> bool:
-            if cc_by_profile:
-                return True
             return bool(
-                await _check("installation_cham_cong")
-                or await _check("danh_sach_cham_cong")
+                await asyncio.to_thread(can_access, "installation_cham_cong", user, True)
+                or await asyncio.to_thread(can_access, "danh_sach_cham_cong", user, True)
             )
 
-        can_delete, can_w_create, can_w_edit, can_w_delete, can_cc = await asyncio.gather(
-            _check("reception_delete"),
-            _check("installation_warranty_create"),
-            _check("installation_warranty_edit"),
-            _check("installation_warranty_delete"),
+        can_delete, can_w_create, can_w_edit, can_w_delete, can_cc, workflow_permissions = await asyncio.gather(
+            asyncio.to_thread(can_access, "reception_delete", user, True),
+            asyncio.to_thread(can_access, "installation_warranty_create", user, True),
+            asyncio.to_thread(can_access, "installation_warranty_edit", user, True),
+            asyncio.to_thread(can_access, "installation_warranty_delete", user, True),
             _check_cc(),
+            asyncio.to_thread(get_workflow_permissions, user),
         )
         return {
             "can_delete": bool(can_delete),
+            "can_edit": True,
+            "workflow_permissions": workflow_permissions,
+            # Keep order actions tied to the same evaluated permissions that
+            # drive the warranty controls for the KTLD workflow.
+            "can_delete_installation_order": bool(can_w_delete),
+            "can_edit_installation_order": bool(can_w_edit),
             "can_install_warranty": bool(can_w_create or can_w_edit or can_w_delete),
             "can_install_warranty_create": bool(can_w_create),
             "can_install_warranty_edit": bool(can_w_edit),
@@ -403,6 +400,9 @@ async def create_reception_record(
     background_tasks: BackgroundTasks,
     user: dict = Depends(get_current_user),
 ):
+    if not await asyncio.to_thread(can_access_workflow, user, "repair"):
+        raise HTTPException(status_code=403, detail="Bạn không được cấp quyền thao tác quy trình sửa chữa.")
+
     phone_clean = normalize_phone(data.phone)
     if not phone_clean:
         raise HTTPException(status_code=400, detail="Số điện thoại không hợp lệ")
@@ -479,6 +479,9 @@ async def search_reception_records(
     limit: int = Query(100, ge=1, le=200),
     user: dict = Depends(get_current_user),
 ):
+    if not await asyncio.to_thread(can_access, "reception", user, True):
+        raise HTTPException(status_code=403, detail="Bạn không có quyền xem quy trình tiếp nhận.")
+
     q = (query_str or "").strip()
     db_query = supabase.table(TABLE).select("*", count="exact")
 
@@ -701,6 +704,9 @@ async def list_installation_orders(
     refresh: bool = Query(False),
     current_user: dict = Depends(get_current_user),
 ):
+    if not await asyncio.to_thread(can_access, "reception", current_user, True):
+        raise HTTPException(status_code=403, detail="Bạn không có quyền xem quy trình tiếp nhận.")
+
     q = (query_str or "").strip()
 
     cache_key = (q, staff_name.strip().lower(), staff_role.strip().lower(), date_from.strip(), date_to.strip(), limit)
@@ -976,9 +982,9 @@ async def get_installation_warranty_options(
     """Lấy danh sách chính sách bảo hành active và danh mục máy in (có cache TTL 10 phút)."""
     def _can_view_options() -> bool:
         return (
-            can_access("installation_warranty_create", current_user)
-            or can_access("installation_warranty_edit", current_user)
-            or can_access("installation_warranty_delete", current_user)
+            can_access("installation_warranty_create", current_user, True)
+            or can_access("installation_warranty_edit", current_user, True)
+            or can_access("installation_warranty_delete", current_user, True)
         )
 
     if not await asyncio.to_thread(_can_view_options):
@@ -1051,6 +1057,9 @@ async def update_installation_order(
     body: InstallationNormalizePayload,
     current_user: dict = Depends(get_current_user),
 ):
+    if not await asyncio.to_thread(can_access, "installation_warranty_edit", current_user, True):
+        raise HTTPException(status_code=403, detail="Bạn không thuộc phòng ban được phép sửa đơn KTLD!")
+
     clean_name = (body.customer_name or "").strip()
     if not clean_name:
         raise HTTPException(status_code=400, detail="Tên khách hàng không được để trống")
@@ -1093,9 +1102,9 @@ async def get_installation_warranties(
     """Lấy toàn bộ phiếu bảo hành đã tạo từ đơn KTLĐ để xem/chỉnh sửa."""
     def _can_view_warranties() -> bool:
         return (
-            can_access("installation_warranty_create", user)
-            or can_access("installation_warranty_edit", user)
-            or can_access("installation_warranty_delete", user)
+            can_access("installation_warranty_create", user, True)
+            or can_access("installation_warranty_edit", user, True)
+            or can_access("installation_warranty_delete", user, True)
         )
 
     if not await asyncio.to_thread(_can_view_warranties):
@@ -1133,7 +1142,7 @@ async def create_installation_warranties(
 ):
     """Tạo 1 hoặc nhiều phiếu bảo hành vào bảng warranty_records từ đơn Kỹ Thuật Lắp Đặt."""
     allowed = await asyncio.to_thread(
-        can_access, "installation_warranty_create", user
+        can_access, "installation_warranty_create", user, True
     )
     if not allowed:
         return JSONResponse(
@@ -1357,7 +1366,7 @@ async def update_installation_warranties(
 ):
     """Chỉnh sửa lại phiếu bảo hành đã tạo từ đơn KTLĐ (hỗ trợ sửa nhiều máy & bổ sung máy)."""
     allowed = await asyncio.to_thread(
-        can_access, "installation_warranty_edit", user
+        can_access, "installation_warranty_edit", user, True
     )
     if not allowed:
         return JSONResponse(
@@ -1618,7 +1627,7 @@ async def delete_installation_warranty_record(
     user: dict = Depends(get_current_user),
 ):
     allowed = await asyncio.to_thread(
-        can_access, "installation_warranty_delete", user
+        can_access, "installation_warranty_delete", user, True
     )
     if not allowed:
         return JSONResponse(
@@ -1684,8 +1693,9 @@ async def delete_installation_warranty_record(
 
 @router.delete("/installations/{order_id}")
 async def delete_installation_order(order_id: str, user: dict = Depends(get_current_user)):
-    # 1. Kiểm tra quyền xóa đồng bộ với delete_reception_ticket
-    allowed = await asyncio.to_thread(can_access, "reception_delete", user)
+    # This action belongs to the KTLD installation flow, not reception ticket
+    # deletion. Reuse the configured KTLD delete permission and enforce its dept.
+    allowed = await asyncio.to_thread(can_access, "installation_warranty_delete", user, True)
     if not allowed:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -1695,7 +1705,7 @@ async def delete_installation_order(order_id: str, user: dict = Depends(get_curr
     def _delete_tx():
         res = (
             supabase_admin.table("installation_orders")
-            .select("id, status, warranty_record_id, invoice_code, base_job_id, customer_name, serial_number")
+            .select("id, status, warranty_record_id, invoice_code, base_job_id, customer_name, serial_number, assignee_name")
             .eq("id", order_id)
             .limit(1)
             .execute()
@@ -1719,6 +1729,9 @@ async def delete_installation_order(order_id: str, user: dict = Depends(get_curr
             }
         if order.get("warranty_record_id") or _fetch_order_warranty_records(order):
             return {"error": (400, "Đơn này đã tạo phiếu bảo hành, không được phép xóa!")}
+
+        # Members with the configured installation delete permission can remove Base-synced information-stage
+        # orders regardless of their own process-management department.
 
         # 3. Thực hiện xóa đơn khỏi bảng installation_orders
         supabase_admin.table("installation_orders").delete().eq("id", order_id).execute()
@@ -1914,17 +1927,14 @@ async def create_installation_cham_cong(
     selected_image_urls: Optional[str] = Form(default="[]"),
 ):
     """Tạo phiếu chấm công lắp đặt (bảng cham_cong) trực tiếp từ đơn GHLĐ trong modal bảo hành."""
-    dept_ascii = _to_ascii_sms(str(user.get("department") or "")).strip().upper()
-    role = str(user.get("role") or "").strip().lower()
-    is_admin = role in ("admin", "super admin", "system admin")
+    role = str(user.get("role") or "").strip().lower().replace("_", " ")
+    is_system_admin = role == "system admin"
 
     def _can_cc() -> bool:
         return bool(
-            is_admin
-            or dept_ascii == "KTLD"
-            or "LAP DAT" in dept_ascii
-            or can_access("installation_cham_cong", user)
-            or can_access("danh_sach_cham_cong", user)
+            is_system_admin
+            or can_access("installation_cham_cong", user, True)
+            or can_access("danh_sach_cham_cong", user, True)
         )
     if not await asyncio.to_thread(_can_cc):
         return JSONResponse(
@@ -1983,6 +1993,18 @@ async def create_installation_cham_cong(
                 return JSONResponse(status_code=400, content={"success": False, "message": f"Ảnh '{f.filename}' vượt quá 15MB!"})
             file_items.append((raw_bytes, f.filename))
 
+    # Do not upload the same picked image more than once (some browsers can
+    # return duplicate entries after a user reopens the picker).
+    unique_file_items: List[tuple[bytes, str]] = []
+    seen_image_hashes = set()
+    for raw_bytes, filename in file_items:
+        image_hash = hashlib.sha256(raw_bytes).digest()
+        if image_hash in seen_image_hashes:
+            continue
+        seen_image_hashes.add(image_hash)
+        unique_file_items.append((raw_bytes, filename))
+    file_items = unique_file_items
+
     def _process_tx():
         f_order = _db_pool.submit(
             lambda: supabase_admin.table("installation_orders").select("*").eq("id", order_id).limit(1).execute().data
@@ -2000,7 +2022,7 @@ async def create_installation_cham_cong(
         if str(order.get("status") or "").strip().lower() != "completed":
             return {"error": (400, "Đơn lắp đặt chưa hoàn thành, chưa thể chấm công!")}
 
-        if not _is_ghld_order(order) and not is_admin:
+        if not _is_ghld_order(order) and not is_system_admin:
             return {"error": (400, "Đơn này không thuộc nhóm Giao hàng lắp đặt (GHLĐ)!")}
 
         if dup_rows:
@@ -2113,6 +2135,8 @@ async def create_installation_cham_cong(
 # ==================== 4. CHI TIẾT PHIẾU (ROUTE ĐỘNG ĐẶT SAU CÙNG) ====================
 @router.get("/sms-config")
 async def get_sms_config(_: dict = Depends(get_current_user)):
+    if not await asyncio.to_thread(can_access, "reception", _, True):
+        raise HTTPException(status_code=403, detail="Bạn không có quyền truy cập quy trình tiếp nhận.")
     """Cấu hình SMS hiện hành, đọc qua cache 60s nhưng đã được invalidate khi admin lưu."""
     cfg = await asyncio.to_thread(_get_sms_settings)
     return {
@@ -2122,6 +2146,9 @@ async def get_sms_config(_: dict = Depends(get_current_user)):
 
 @router.get("/{record_id}")
 async def get_reception_record(record_id: str, user: dict = Depends(get_current_user)):
+    if not await asyncio.to_thread(can_access, "reception", user, True):
+        raise HTTPException(status_code=403, detail="Bạn không có quyền xem quy trình tiếp nhận.")
+
     try:
         UUID(record_id)
     except ValueError:
@@ -2151,6 +2178,17 @@ async def update_reception_record(
         UUID(record_id)
     except ValueError:
         raise HTTPException(status_code=400, detail="ID phiếu không hợp lệ")
+
+    existing = await asyncio.to_thread(
+        lambda: supabase.table(TABLE).select("id, current_process").eq("id", record_id).limit(1).execute()
+    )
+    if not existing.data:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phiếu")
+    workflow = str(existing.data[0].get("current_process") or "repair").strip().lower()
+    if workflow not in {"repair", "storage", "delivery", "installation"}:
+        workflow = "repair"
+    if not await asyncio.to_thread(can_access_workflow, user, workflow):
+        raise HTTPException(status_code=403, detail="Bạn không được cấp quyền thao tác quy trình này.")
 
     now_utc = datetime.now(timezone.utc).isoformat()
     actor_name = _get_actor_name(user)
@@ -2225,6 +2263,8 @@ async def return_item_to_customer(
     record = existing.data[0]
     current_status = str(record.get("status") or "").lower()
     current_process = str(record.get("current_process") or "repair").lower()
+    if not await asyncio.to_thread(can_access_workflow, user, current_process):
+        raise HTTPException(status_code=403, detail="Bạn không được cấp quyền thao tác quy trình này.")
     storage_status = str(record.get("storage_status") or "").lower()
     delivery_status = str(record.get("delivery_status") or "").lower()
 
@@ -2292,7 +2332,7 @@ async def delete_reception_ticket(ticket_id: str, background_tasks: BackgroundTa
     except ValueError:
         raise HTTPException(status_code=400, detail="ID phiếu không hợp lệ")
 
-    allowed = await asyncio.to_thread(can_access, "reception_delete", user)
+    allowed = await asyncio.to_thread(can_access, "reception_delete", user, True)
     if not allowed:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -2300,6 +2340,17 @@ async def delete_reception_ticket(ticket_id: str, background_tasks: BackgroundTa
         )
 
     try:
+        current = await asyncio.to_thread(
+            lambda: supabase.table(TABLE).select("id, current_process").eq("id", ticket_id).limit(1).execute()
+        )
+        if not current.data:
+            raise HTTPException(status_code=404, detail="Không tìm thấy phiếu cần xóa")
+        workflow = str(current.data[0].get("current_process") or "repair").strip().lower()
+        if workflow not in {"repair", "storage", "delivery", "installation"}:
+            workflow = "repair"
+        if not await asyncio.to_thread(can_access_workflow, user, workflow):
+            raise HTTPException(status_code=403, detail="Bạn không được cấp quyền xóa phiếu trong quy trình này.")
+
         res = await asyncio.to_thread(
             lambda: supabase.table(TABLE).delete().eq("id", ticket_id).execute()
         )
@@ -2323,6 +2374,8 @@ async def delete_reception_ticket(ticket_id: str, background_tasks: BackgroundTa
 # ==================== 8. XỬ LÝ VẤN ĐỀ SMS ĐÃ GỬI - LINK ĐÃ GỬI ====================
 @router.post("/{record_id}/sms-sent")
 async def mark_reception_sms_sent(record_id: str, background_tasks: BackgroundTasks, user: dict = Depends(get_current_user)):
+    if not await asyncio.to_thread(can_access, "reception", user, True):
+        raise HTTPException(status_code=403, detail="Bạn không có quyền thao tác quy trình tiếp nhận.")
     try:
         UUID(record_id)
     except ValueError:
@@ -2360,6 +2413,8 @@ async def mark_reception_sms_sent(record_id: str, background_tasks: BackgroundTa
 
 @router.post("/{record_id}/link-sent")
 async def mark_reception_link_sent(record_id: str, background_tasks: BackgroundTasks, user: dict = Depends(get_current_user)):
+    if not await asyncio.to_thread(can_access, "reception", user, True):
+        raise HTTPException(status_code=403, detail="Bạn không có quyền thao tác quy trình tiếp nhận.")
     try:
         UUID(record_id)
     except ValueError:

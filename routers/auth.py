@@ -18,6 +18,47 @@ router = APIRouter(prefix="", tags=["Authentication"])
 
 APP_CODE = os.getenv("APP_CODE", "REPAIR")
 SUPER_ADMIN_ROLES = {"super admin", "system admin"}
+DEPARTMENT_LANDING_ROUTES: Dict[str, str] = {
+    "GN": "/inventory/manage",     # Giao nhận -> Quản lý nhập kho
+    "KTDM": "/inventory/manage",   # Kỹ thuật dọn máy -> Quản lý nhập kho
+    "KTSC": "/",                   # Kỹ thuật sửa chữa -> Quy trình / Tiếp nhận
+    "KTLD": "/",                   # Kỹ thuật lắp đặt
+    "KD": "/",                     # Kinh doanh
+    "CSKH": "/",                   # Chăm sóc khách hàng
+    "KT": "/",                     # Kế toán
+    "ALL": "/",                    # Quản trị hệ thống
+}
+
+
+def get_default_landing_url(user: Optional[Dict[str, Any]]) -> str:
+    """Xác định trang mặc định theo phòng ban/vai trò, có kiểm tra quyền truy cập."""
+    if not user or not isinstance(user, dict):
+        return "/"
+
+    role = _normalize_role(user.get("role"))
+    dept = str(user.get("department") or "").strip().upper()
+
+    # Quản trị cấp cao vào tổng quan mặc định
+    if role in SUPER_ADMIN_ROLES or dept == "ALL":
+        return "/"
+
+    target_url = DEPARTMENT_LANDING_ROUTES.get(dept, "/")
+
+    # Kiểm tra quyền thực tế trước khi điều hướng để tránh dính 403
+    if target_url == "/inventory/manage":
+        try:
+            from routers.permissions import can_access
+            if (
+                can_access("inventory_admin", user)
+                or can_access("inventory_scan", user)
+                or role == "super admin"
+            ):
+                return "/inventory/manage"
+        except Exception:
+            pass
+        return "/"
+
+    return target_url
 
 BASE_DIR = Path(__file__).resolve().parent
 TEMPLATES_DIR = (
@@ -204,7 +245,10 @@ def extract_user_from_session(request: Request) -> Optional[Dict[str, Any]]:
 
     role = _normalize_role(request.session.get("role", "user"))
     dept = str(request.session.get("department") or "").strip().upper()
-    if role in SUPER_ADMIN_ROLES:
+    # Super Admin is no longer department-agnostic; preserve their assigned
+    # department so workflow permissions can scope them like other users.
+    # System Admin remains the sole global exception.
+    if role == "system admin":
         dept = "ALL"
 
     ho_ten = request.session.get("ho_ten", "Quản trị viên")
@@ -290,7 +334,10 @@ async def login_page(request: Request):
         try:
             is_valid = await verify_active_session(user["auth_id"], user["session_token"])
             if is_valid:
-                return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
+                return RedirectResponse(
+                    url=get_default_landing_url(user),
+                    status_code=status.HTTP_303_SEE_OTHER,
+                )
         except DatabaseConnectionError:
             pass
         request.session.clear()
@@ -432,7 +479,7 @@ async def login(
             role = _normalize_role(info.get("role", "user"))
             department = (
                 "ALL"
-                if role in SUPER_ADMIN_ROLES
+                if role == "system admin"
                 else str(info.get("department") or "KTSC").strip().upper()
             )
 
@@ -492,7 +539,9 @@ async def login(
             "access_token": auth_res.session.access_token if auth_res.session else None,
         }
     )
-    return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
+    current_session_user = extract_user_from_session(request)
+    landing_url = get_default_landing_url(current_session_user)
+    return RedirectResponse(url=landing_url, status_code=status.HTTP_303_SEE_OTHER)
 
 
 # =========================================================

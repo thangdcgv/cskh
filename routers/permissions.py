@@ -1,5 +1,7 @@
 import logging
+import re
 import time
+import unicodedata
 from typing import Any, Dict, List, Set, Union
 
 from fastapi import APIRouter, Header, HTTPException
@@ -30,6 +32,25 @@ LAST_STAFF_CACHE_UPDATE: float = 0
 CACHE_TTL_SECONDS: int = 300  # 5 phút TTL
 
 
+def _normalize_department(value: Any) -> str:
+    """Normalize department codes and Vietnamese display names to one RBAC key."""
+    raw = str(value or "").strip().replace("đ", "d").replace("Đ", "D")
+    ascii_value = "".join(
+        char for char in unicodedata.normalize("NFKD", raw)
+        if not unicodedata.combining(char)
+    )
+    normalized = re.sub(r"\s+", " ", ascii_value).strip().upper()
+    if "LAP DAT" in normalized:
+        return "KTLD"
+    aliases = {
+        "KY THUAT SUA CHUA": "KTSC",
+        "GIAO NHAN": "GN",
+        "CHAM SOC KHACH HANG": "CSKH",
+        "KINH DOANH": "KD",
+    }
+    return aliases.get(normalized, normalized)
+
+
 def get_user_departments(user: dict) -> Set[str]:
     """Lấy tập hợp mã phòng ban chuẩn (IN HOA) của user từ session hoặc user_metadata."""
     if not user:
@@ -44,8 +65,8 @@ def get_user_departments(user: dict) -> Set[str]:
         or ""
     )
     if isinstance(raw, (list, tuple, set)):
-        return {str(d).strip().upper() for d in raw if str(d).strip()}
-    return {d.strip().upper() for d in str(raw).split(",") if d.strip()}
+        return {_normalize_department(d) for d in raw if str(d).strip()}
+    return {_normalize_department(d) for d in str(raw).split(",") if d.strip()}
 
 
 def load_permissions_cache(force: bool = False) -> None:
@@ -75,7 +96,7 @@ def load_permissions_cache(force: bool = False) -> None:
                     for r in (item.get("allowed_roles") or [])
                 }
                 depts = {
-                    str(d).strip().upper()
+                    _normalize_department(d)
                     for d in (item.get("allowed_departments") or ["ALL"])
                 }
 
@@ -126,7 +147,7 @@ def get_staff_department_map(force: bool = False) -> Dict[str, str]:
         return STAFF_DEPT_CACHE or {}
 
 
-def can_access(arg1: Union[str, dict], arg2: Union[str, dict]) -> bool:
+def can_access(arg1: Union[str, dict], arg2: Union[str, dict], enforce_department: bool = False) -> bool:
     """
     Kiểm tra quyền truy cập trang/chức năng qua Cache RAM (RBAC + Data Scope).
     Hỗ trợ cả 2 cách gọi: can_access(user, page_key) hoặc can_access(page_key, user).
@@ -167,46 +188,50 @@ def can_access(arg1: Union[str, dict], arg2: Union[str, dict]) -> bool:
     else:
         return False
 
-    # 3. Kiểm tra Phạm vi Phòng Ban (Super Admin bỏ qua giới hạn phòng ban)
-    if user_role != "super admin" and "ALL" not in allowed_depts:
+    # 3. Check department scope. Normal access preserves the legacy Super Admin
+    # bypass; sensitive workflow actions can require department membership for
+    # every role except System Admin.
+    is_system_admin = user_role == "system admin" or user_level >= ROLE_LEVELS["system admin"]
+    if enforce_department and not is_system_admin:
+        if not user_depts or ("ALL" not in allowed_depts and not (user_depts & allowed_depts)):
+            return False
+    elif user_role != "super admin" and "ALL" not in allowed_depts:
         if not user_depts or not (user_depts & allowed_depts):
             return False
 
-    # 4. Kiểm tra Vai trò được tick trong bảng phân quyền
+    # 4. In strict department-scoped mode, Admin and Super Admin are treated
+    # like department members (not department bypasses). System Admin already
+    # returned above. Regular roles must still be explicitly enabled.
+    if enforce_department and user_role in {"admin", "super admin"}:
+        return True
     return user_role in allowed_roles
 
 
+WORKFLOW_PERMISSION_KEYS: Dict[str, str] = {
+    "repair": "repairs",
+    "storage": "storage",
+    "delivery": "delivery",
+    "installation": "installation_warranty",
+}
+
+
+def get_workflow_permissions(user: dict) -> Dict[str, bool]:
+    """Resolve workflow access only from the central page_permissions matrix."""
+    return {
+        workflow: can_access(page_key, user, enforce_department=True)
+        for workflow, page_key in WORKFLOW_PERMISSION_KEYS.items()
+    } if user else {workflow: False for workflow in WORKFLOW_PERMISSION_KEYS}
+
+
+def can_access_workflow(user: dict, workflow: str) -> bool:
+    page_key = WORKFLOW_PERMISSION_KEYS.get(str(workflow or "").strip().lower())
+    return bool(page_key and can_access(page_key, user, enforce_department=True))
+
+
 def get_allowed_workflows(user: dict) -> List[str]:
-    """Trả về danh sách tab quy trình được phép hiển thị/thao tác theo phòng ban."""
-    if not user:
-        return []
-
-    user_role = str(user.get("role") or "").strip().lower().replace("_", " ")
-    if ROLE_LEVELS.get(user_role, 1) >= ROLE_LEVELS["super admin"]:
-        return ["repair", "storage", "delivery", "installation", "all"]
-
-    depts = get_user_departments(user)
-    if not depts or "ALL" in depts:
-        return ["repair", "storage", "delivery", "installation", "all"]
-
-    dept_workflows = {
-        "KTSC": ["repair", "storage"],
-        "KTLD": ["installation"],
-        "GN": ["delivery", "storage"],
-        "CSKH": ["repair", "storage", "delivery", "installation", "all"],
-        "KD": ["installation", "delivery", "all"],
-        "KT": ["storage", "all"],
-    }
-
-    ordered_tabs = ["repair", "storage", "delivery", "installation", "all"]
-    allowed_set: Set[str] = set()
-    for d in depts:
-        allowed_set.update(dept_workflows.get(d, []))
-
-    if not allowed_set:
-        return ["repair"]
-
-    return [tab for tab in ordered_tabs if tab in allowed_set]
+    """List workflows authorized by central RBAC; unknown/missing keys deny access."""
+    permissions = get_workflow_permissions(user)
+    return [workflow for workflow in WORKFLOW_PERMISSION_KEYS if permissions[workflow]]
 
 
 def can_modify_warranty_record(user: dict, record: dict) -> bool:

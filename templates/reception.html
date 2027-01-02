@@ -425,6 +425,9 @@
   window.TRACKING_DOMAIN = "{{ tracking_domain | default('https://cskh-nu.vercel.app', true) }}";
   window.CAN_EDIT_RECEPTION = "{{ 'true' if (not user_perms or user_perms.get('can_edit', True)) else 'false' }}" === "true";
   window.CAN_DELETE_TICKET = "{{ 'true' if (user_perms and user_perms.get('can_delete')) else 'false' }}" === "true";
+  window.CAN_DELETE_INSTALLATION_ORDER = "{{ 'true' if (user_perms and user_perms.get('can_delete_installation_order')) else 'false' }}" === "true";
+  window.CAN_EDIT_INSTALLATION_ORDER = "{{ 'true' if (user_perms and user_perms.get('can_edit_installation_order')) else 'false' }}" === "true";
+  window.WORKFLOW_PERMISSIONS = {{ (user_perms.get('workflow_permissions', {}) if user_perms else {}) | tojson }};
   window.CAN_INSTALL_WARRANTY_CREATE = "{{ 'true' if (user_perms and user_perms.get('can_install_warranty_create')) else 'false' }}" === "true";
   window.CAN_INSTALL_WARRANTY_EDIT = "{{ 'true' if (user_perms and user_perms.get('can_install_warranty_edit')) else 'false' }}" === "true";
   window.CAN_INSTALL_WARRANTY_DELETE = "{{ 'true' if (user_perms and user_perms.get('can_install_warranty_delete')) else 'false' }}" === "true";
@@ -528,34 +531,9 @@ const resolveInitialWorkflow = () => {
   const serverWf = String(window.DEFAULT_WORKFLOW || '').trim().toLowerCase();
   if (VALID_WORKFLOW_IDS.has(serverWf)) return serverWf;
 
-  const user = window.CURRENT_USER || {};
-  const deptNorm = removeAccents(String(user.department || '')).toLowerCase().trim();
-  const roleNorm = removeAccents(String(user.role || '')).toLowerCase().trim();
-  const isAdminOrManager = ['admin', 'superadmin', 'owner', 'giam doc', 'quan ly'].some(
-    (k) => roleNorm === k || roleNorm.includes(k)
-  );
-
-  const isInstallStaff =
-    deptNorm.includes('lap dat') ||
-    deptNorm.includes('ktld') ||
-    deptNorm.includes('installation') ||
-    roleNorm.includes('ktld') ||
-    roleNorm.includes('installer') ||
-    roleNorm.includes('installation');
-
-  if (isInstallStaff) return 'installation';
-
-  if (deptNorm.includes('ktdm') || deptNorm.includes('don may') || roleNorm.includes('ktdm')) return 'cleaning';
-
-  if (!isAdminOrManager && window.CAN_INSTALL_WARRANTY) {
-    return 'installation';
-  }
-
-  if (deptNorm.includes('giao nhan') || roleNorm.includes('delivery') || roleNorm.includes('shipper')) {
-    return 'delivery';
-  }
-  if (deptNorm.includes('luu kho') || deptNorm === 'kho' || roleNorm.includes('storage')) {
-    return 'storage';
+  const workflowPermissions = window.WORKFLOW_PERMISSIONS || {};
+  for (const workflow of ['repair', 'storage', 'delivery', 'installation']) {
+    if (workflowPermissions[workflow]) return workflow;
   }
 
   try {
@@ -1849,27 +1827,15 @@ function ReceptionApp() {
 	  return ['ghld', 'giao hang lap dat', 'lap dat'].some((kw) => norm.includes(kw));
 	};
 
-	const userRole = String(currentUser.role || '').trim().toLowerCase();
-	const userRoleNorm = removeAccents(userRole);
 	const userDept = String(currentUser.department || '').trim().toUpperCase();
-	const userDeptNorm = removeAccents(userDept).toLowerCase();
-
-	const isAdmin =
-	  ['admin', 'superadmin', 'owner'].includes(userRole) ||
-	  userRoleNorm.includes('giam doc') ||
-	  userRoleNorm.includes('quan ly');
-	const isAllDept = isAdmin || userDept === 'ALL' || userDeptNorm.includes('tat ca');
 	const canEditPage = window.CAN_EDIT_RECEPTION !== false;
 
-	// Phân quyền thao tác theo từng quy trình / phòng ban (phòng khác chỉ được xem)
-	const canManageRepair =
-	  isAllDept || (canEditPage && (['KTSC', 'CSKH'].includes(userDept) || userDeptNorm.includes('sua chua') || userDeptNorm.includes('cskh')));
-	const canManageStorage =
-	  isAllDept || (canEditPage && (['KTSC', 'CSKH'].includes(userDept) || userDeptNorm.includes('luu kho') || userDeptNorm === 'kho' || userDeptNorm.includes('sua chua') || userDeptNorm.includes('cskh')));
-	const canManageDelivery =
-	  isAllDept || (canEditPage && (['GN', 'CSKH'].includes(userDept) || userDeptNorm.includes('giao nhan') || userDeptNorm.includes('cskh')));
-	const canManageInstallation =
-	  isAllDept || (canEditPage && (userDept === 'KTLD' || userDeptNorm.includes('lap dat') || userRoleNorm.includes('ktld')));
+	// Per-workflow action permissions come from central page_permissions.
+	const workflowPermissions = window.WORKFLOW_PERMISSIONS || {};
+	const canManageRepair = canEditPage && Boolean(workflowPermissions.repair);
+	const canManageStorage = canEditPage && Boolean(workflowPermissions.storage);
+	const canManageDelivery = canEditPage && Boolean(workflowPermissions.delivery);
+	const canManageInstallation = canEditPage && Boolean(workflowPermissions.installation);
 
 	const canManageProcess = (proc) => {
 	  const p = String(proc || 'repair').trim().toLowerCase();
@@ -2022,6 +1988,9 @@ function ReceptionApp() {
 	  if (!canInstallChamCong) {
 		return showToast('⛔ Bạn không có quyền chấm công lắp đặt!', 'error');
 	  }
+	  if (r?.cham_cong_record) {
+		return showToast('⚠️ Đơn này đã có phiếu chấm công, không thể chấm lại.', 'error');
+	  }
 	  if (String(r?.status || '').toLowerCase() !== 'completed') {
 		return showToast('⚠️ Chỉ được chấm công khi đơn lắp đặt đã hoàn thành!', 'error');
 	  }
@@ -2065,6 +2034,7 @@ function ReceptionApp() {
   const canInstallWarrantyCreate = Boolean(window.CAN_INSTALL_WARRANTY_CREATE);
   const canInstallWarrantyEdit = Boolean(window.CAN_INSTALL_WARRANTY_EDIT);
   const canInstallWarrantyDelete = Boolean(window.CAN_INSTALL_WARRANTY_DELETE);
+  const canEditInstallationOrder = Boolean(window.CAN_EDIT_INSTALLATION_ORDER);
   const canInstallWarranty = Boolean(
     window.CAN_INSTALL_WARRANTY || canInstallWarrantyCreate || canInstallWarrantyEdit || canInstallWarrantyDelete
   );
@@ -2722,7 +2692,7 @@ function ReceptionApp() {
   const [isSavingInstall, setIsSavingInstall] = useState(false);
 
   const openInstallEditModal = (record) => {
-    if (!canManageInstallation) {
+    if (!canEditInstallationOrder) {
       return showToast("⛔ Bạn không thuộc bộ phận Kỹ Thuật Lắp Đặt nên không được phép chuẩn hóa đơn này!", "error");
     }
     setInstallEditRecord(record);
@@ -2739,7 +2709,7 @@ function ReceptionApp() {
   const handleInstallEditSubmit = async (e) => {
     e.preventDefault();
     if (!installEditRecord) return;
-    if (!canManageInstallation) {
+    if (!canEditInstallationOrder) {
       return showToast("⛔ Bạn không có quyền chuẩn hóa đơn thuộc Kỹ Thuật Lắp Đặt!", "error");
     }
     setIsSavingInstall(true);
@@ -2781,20 +2751,20 @@ function ReceptionApp() {
     return isAllowedStatus && !hasWarranty;
   };
 
+  const canDeleteInstallationRecord = (record) =>
+    Boolean(window.CAN_DELETE_INSTALLATION_ORDER) && canDeleteInstallationOrder(record);
+
   const openInstallDeleteModal = (record) => {
-    if (!canManageInstallation || !canDeleteTicket) {
-      return showToast("⛔ Bạn không có quyền xóa đơn thuộc Kỹ Thuật Lắp Đặt!", "error");
-    }
-    if (!canDeleteInstallationOrder(record)) {
-      return showToast("⚠️ Không thể xóa đơn đã hoàn thành, thất bại hoặc đã tạo phiếu bảo hành!", "error");
+    if (!canDeleteInstallationRecord(record)) {
+      return showToast("⛔ Bạn không có quyền xóa đơn này theo phân quyền trung tâm hoặc đơn không còn ở trạng thái cho phép xóa!", "error");
     }
     setInstallDeleteRecord(record);
   };
 
   const handleInstallDeleteConfirm = async () => {
     if (!installDeleteRecord) return;
-    if (!canManageInstallation || !canDeleteTicket) {
-      return showToast("⛔ Bạn không có quyền xóa đơn thuộc Kỹ Thuật Lắp Đặt!", "error");
+    if (!canDeleteInstallationRecord(installDeleteRecord)) {
+      return showToast("⛔ Bạn không có quyền xóa đơn này!", "error");
     }
     setIsDeletingInstall(true);
     try {
@@ -3942,7 +3912,7 @@ function ReceptionApp() {
                         const isExternalWarranty = Boolean(
                           r.is_external_warranty || (hasWarranty && !r.warranty_created_at && r.warranty_created_by)
                         );
-                        const canDeleteInstall = canManageInstallation && canDeleteTicket && canDeleteInstallationOrder(r);
+                        const canDeleteInstall = canDeleteInstallationRecord(r);
                         const showWarrantyBtn = isCompleted && (hasWarranty || canInstallWarrantyCreate);
                         const showChamCongBtn = canInstallChamCong && isGhldOrder(r) && (Boolean(r.cham_cong_record) || isCompleted);
                         const hasAnyInstallAction = canManageInstallation || canDeleteInstall || showWarrantyBtn || showChamCongBtn;
@@ -4053,7 +4023,7 @@ function ReceptionApp() {
 
                             {hasAnyInstallAction && (
                             <div className="mt-3 flex flex-wrap gap-1.5 pt-2.5 border-t border-slate-700/50">
-                              {canManageInstallation && (
+                              {canEditInstallationOrder && (
                                 <button
                                   type="button"
                                   onClick={() => openInstallEditModal(r)}
@@ -5551,7 +5521,9 @@ function ReceptionApp() {
 						  onChange={(e) => {
 							const picked = Array.from(e.target.files || []);
 							if (picked.length > 0) {
-							  setCcFiles((prev) => [...prev, ...picked]);
+							  // Reopening the picker replaces the previous selection so
+							  // accidentally chosen files cannot silently be uploaded too.
+							  setCcFiles(picked);
 							}
 							e.target.value = '';
 						  }}
